@@ -1,0 +1,18 @@
+[tools]
+go = "1.27.4"
+
+[tasks.build]
+description = "Build the cascade-give backend binary"
+dir = "backend"
+run = "go build -o bin/cascade-give ./cmd/cascade-give"
+
+[tasks.test]
+description = "Run backend Go tests"
+dir = "backend"
+run = "go test ./..."
+
+[tasks.server]
+description = "Build and run the cascade-give backend service"
+depends = ["build"]
+dir = "backend"
+run = "exec ./bin/cascade-give"
