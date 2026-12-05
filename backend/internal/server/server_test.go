@@ -13,7 +13,7 @@ import (
 
 func TestHealthz(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	srv := server.New(logger)
+	srv := server.New(logger, nil)
 
 	t.Run("GET /healthz returns 200 OK with status ok", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
