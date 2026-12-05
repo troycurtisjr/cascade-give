@@ -1,0 +1,7 @@
+# Go build outputs
+backend/bin/
+backend/cascade-give
+*.exe
+*.test
+*.out
+skills
