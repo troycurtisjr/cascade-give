@@ -12,7 +12,7 @@ Establish a conflict-free baseline so that Streams 1–5 can execute concurrentl
 
 ## Tasks
 
-- [ ] **Task 0.1 — Remove Throwaway Experimental Code**
+- [x] **Task 0.1 — Remove Throwaway Experimental Code**
   - Delete prototype files from earlier experiments while keeping repo tooling (`mise.toml`, `docker-compose.yml`, `contracts/lib/openzeppelin-contracts`):
     - `contracts/MatchingDonationCampaign.sol`
     - Existing `.go` files under `backend/internal/contracts/`, `backend/internal/eth/`, `backend/internal/server/`, and `backend/cmd/cascade-give/` (leave minimal package placeholders or remove until respective streams populate them)
