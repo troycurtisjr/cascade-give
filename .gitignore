@@ -8,4 +8,6 @@ backend/cascade-give
 # Compiled Solidity artifacts
 backend/internal/contracts/artifacts/
 
-skills
+# System skills & local git worktrees
+/skills/system/
+/.worktrees/
