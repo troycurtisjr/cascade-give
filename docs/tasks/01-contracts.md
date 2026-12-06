@@ -13,7 +13,7 @@ Implement the Solidity smart contracts (`CascadeGiveToken`, `CampaignImpactNFT`,
 
 ## Tasks
 
-- [ ] **Task 1.1 — Implement `CascadeGiveToken.sol` (`CGT`)**
+- [x] **Task 1.1 — Implement `CascadeGiveToken.sol` (`CGT`)**
   - Create `contracts/CascadeGiveToken.sol` (`pragma solidity =0.8.38;`) inheriting OpenZeppelin `ERC20("Cascade Give Token", "CGT")` and `Ownable`.
   - Expose `mint(address to, uint256 amount) external onlyOwner` for local dev setup and testing.
 
