@@ -3,7 +3,7 @@
 ## Overview & Layout
 
 `cascade-give` is an Ethereum-backed donation campaign service:
-- `contracts/` — Solidity smart contracts (`pragma solidity =0.8.38;`, Prague EVM target).
+- `contracts/` — Solidity smart contracts (`pragma solidity =0.8.38;`, Prague EVM target) and `contracts/lib/openzeppelin-contracts` git submodule (`v5.6.1`).
 - `backend/` — Go HTTP API service (module `github.com/troycurtisjr/cascade-give`, root is `backend/`, **not** repo root):
   - `cmd/cascade-give/` — Entrypoint, env config, structured logging, graceful shutdown.
   - `internal/contracts/` — `//go:generate solc-static` directives, `//go:embed` of gitignored `artifacts/`, ABI packing, and custom-error revert decoding (no `abigen`).
@@ -17,6 +17,7 @@
 Toolchain (Go + `solc-static`) and tasks are pinned in `mise.toml`. Run from repo root:
 
 ```bash
+git submodule update --init   # Initialize OpenZeppelin Contracts v5.6.1 submodule after cloning
 mise run generate             # Compile Solidity contracts into backend/internal/contracts/artifacts/
 mise run test                 # Run `generate` + `go test ./...` in backend/ (no Besu node required)
 mise run build                # Run `generate` + build backend/bin/cascade-give
@@ -28,7 +29,7 @@ When invoking `go` directly (e.g. `go test -C backend ./internal/contracts -run 
 
 ## Architecture & Guardrails
 
-- **Solidity & Artifacts**: Keep `pragma solidity =0.8.38;` and `--evm-version prague` aligned across `contracts/`, `//go:generate`, Besu genesis, and EVM tests. Pack/unpack calls, events, and custom errors via `go-ethereum/accounts/abi`.
+- **Solidity & Artifacts**: Keep `pragma solidity =0.8.38;` in project contracts and `--evm-version prague` aligned across `contracts/`, `//go:generate`, Besu genesis, and EVM tests (OpenZeppelin `v5.6.1` is mapped via `@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/`). Pack/unpack calls, events, and custom errors via `go-ethereum/accounts/abi`.
 - **RPC & Nonce Locking (`internal/eth`)**:
   - `Service` uses `RPCCaller` (`CallContext`) with explicit JSON-RPC calls rather than `ethclient.Client`, signing `types.LegacyTx` with `types.NewEIP155Signer` and RLP-encoding raw transactions.
   - `KeyStore.Acquire(addr)` locks a **per-account mutex**: hold it from pending nonce lookup through `eth_sendRawTransaction`, and call `unlock()` **before** polling for the receipt.

@@ -11,7 +11,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 )
 
-//go:generate solc-static --evm-version prague --overwrite --abi --bin -o artifacts ../../../contracts/MatchingDonationCampaign.sol
+//go:generate solc-static --evm-version prague --base-path ../../../contracts --overwrite --abi --bin -o artifacts @openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/ ../../../contracts/MatchingDonationCampaign.sol
 
 //go:embed artifacts/MatchingDonationCampaign.abi
 var rawCampaignABI string

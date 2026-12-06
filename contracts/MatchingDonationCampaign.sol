@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: MIT
 pragma solidity =0.8.38;
 
+import {ERC721} from "@openzeppelin/contracts/token/ERC721/ERC721.sol";
+
 /// @title MatchingDonationCampaign
-/// @notice Collects ETH donations during a fixed duration and transfers the full
-///         contract balance to a pre-registered destination once the campaign ends.
-contract MatchingDonationCampaign {
+/// @notice Collects ETH donations during a fixed duration, mints a "CampaignImpact"
+///         ERC-721 NFT to each donor, and transfers the full contract balance to a
+///         pre-registered destination once the campaign ends.
+contract MatchingDonationCampaign is ERC721 {
     error InvalidDestination();
     error InvalidDuration();
     error ZeroDonation();
@@ -28,8 +31,12 @@ contract MatchingDonationCampaign {
     uint256 public immutable deadline;
 
     bool public ended;
+    uint256 private _nextTokenId;
 
-    constructor(address payable _destination, uint256 _durationSeconds) {
+    constructor(
+        address payable _destination,
+        uint256 _durationSeconds
+    ) ERC721("CampaignImpact", "IMPACT") {
         if (_destination == address(0)) {
             revert InvalidDestination();
         }
@@ -42,7 +49,7 @@ contract MatchingDonationCampaign {
         deadline = block.timestamp + _durationSeconds;
     }
 
-    /// @notice Accept ETH donations during the active campaign window.
+    /// @notice Accept ETH donations during the active campaign window and mint a CampaignImpact NFT.
     receive() external payable {
         if (ended || block.timestamp >= deadline) {
             revert CampaignExpired(deadline, block.timestamp);
@@ -50,6 +57,9 @@ contract MatchingDonationCampaign {
         if (msg.value == 0) {
             revert ZeroDonation();
         }
+
+        uint256 tokenId = _nextTokenId++;
+        _mint(msg.sender, tokenId);
 
         emit DonationReceived(msg.sender, msg.value);
     }
