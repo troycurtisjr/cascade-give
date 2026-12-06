@@ -13,7 +13,7 @@ Implement the Solidity smart contracts (`CascadeGiveToken`, `CampaignImpactNFT`,
 
 ## Tasks
 
-- [xx] **Task 1.1 — Implement `CascadeGiveToken.sol` (`CGT`)**
+- [x] **Task 1.1 — Implement `CascadeGiveToken.sol` (`CGT`)**
   - Create `contracts/CascadeGiveToken.sol` (`pragma solidity =0.8.38;`) inheriting OpenZeppelin `ERC20("Cascade Give Token", "CGT")` and `Ownable`.
   - Expose `mint(address to, uint256 amount) external onlyOwner` for local dev setup and testing.
 
@@ -29,7 +29,7 @@ Implement the Solidity smart contracts (`CascadeGiveToken`, `CampaignImpactNFT`,
       - Clears the `(donor, matchingDonor)` entry from the active set, deletes `ImpactData`, burns the token (`_burn(tokenId)`), and emits `ImpactBurned(tokenId, donor, matchingDonor)`.
     - Standard ERC-721 transfers remain unrestricted for token owners.
 
-- [ ] **Task 1.3 — Implement `Campaign.sol`**
+- [x] **Task 1.3 — Implement `Campaign.sol`**
   - Create `contracts/Campaign.sol` (`pragma solidity =0.8.38;`) using OpenZeppelin `IERC20` / `SafeERC20`:
     - Constructor takes `(address token, uint64 endTime, address beneficiary)`:
       - Validates non-zero addresses (`ZeroAddress`) and valid `endTime`, sets immutable configuration, and deploys `impactNFT = new CampaignImpactNFT(msg.sender, address(this))`.
