@@ -13,7 +13,7 @@ Implement the Postgres schema, embedded migration runner, and `pgx/v5` repositor
 
 ## Tasks
 
-- [ ] **Task 2.1 — Embedded SQL Schema & Migration Runner**
+- [x] **Task 2.1 — Embedded SQL Schema & Migration Runner**
   - Create `backend/internal/db/migrations/001_init.sql` (embedded via `//go:embed`) and an idempotent `Migrate(ctx, pool)` helper:
     - `organizations`: `id UUID PRIMARY KEY`, `name TEXT NOT NULL`, `mission TEXT NOT NULL`, `wallet_address TEXT NOT NULL UNIQUE`, `private_key_hex TEXT NOT NULL`, `api_token_hash TEXT NOT NULL UNIQUE`, `created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`
     - `campaigns`: `id UUID PRIMARY KEY`, `org_id UUID NOT NULL REFERENCES organizations(id)`, `name TEXT NOT NULL`, `description TEXT NOT NULL`, `token_address TEXT NOT NULL`, `beneficiary_address TEXT NOT NULL`, `contract_address TEXT NOT NULL UNIQUE`, `nft_contract_address TEXT NOT NULL UNIQUE`, `end_time TIMESTAMPTZ NOT NULL`, `status TEXT NOT NULL`, `seed_block BIGINT NOT NULL`, `last_scanned_block BIGINT NOT NULL`, `created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`
