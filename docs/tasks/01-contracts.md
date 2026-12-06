@@ -51,7 +51,7 @@ Implement the Solidity smart contracts (`CascadeGiveToken`, `CampaignImpactNFT`,
       - Transfers `matched` (if `> 0`) to `beneficiary` and `refunded` (if `> 0`) back to `matchingDonor`.
       - Emits `MatchingDonationSettled(matchingDonor, matched, refunded)`.
 
-- [ ] **Task 1.4 — Go Artifact Generation & `ContractCodec` Implementation (`backend/internal/contracts/`)**
+- [x] **Task 1.4 — Go Artifact Generation & `ContractCodec` Implementation (`backend/internal/contracts/`)**
   - Add `//go:generate solc-static --evm-version prague --abi --bin --overwrite @openzeppelin/contracts/=...` directives compiling all three contracts into gitignored `backend/internal/contracts/artifacts/`.
   - Embed `.abi` and `.bin` files via `//go:embed` and implement `domain.ContractCodec` (plus `CGT` deploy/mint/approve/allowance packers for dev tooling and unsigned-tx helpers):
     - Deploy bytecode + constructor arg packers (`PackDeployCampaign`, `PackDeployCGT`).
