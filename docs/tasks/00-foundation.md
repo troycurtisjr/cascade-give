@@ -12,7 +12,7 @@ Establish a conflict-free baseline so that Streams 1–5 can execute concurrentl
 
 ## Tasks
 
-- [xx] **Task 0.1 — Remove Throwaway Experimental Code**
+- [x] **Task 0.1 — Remove Throwaway Experimental Code**
   - Delete prototype files from earlier experiments while keeping repo tooling (`mise.toml`, `docker-compose.yml`, `contracts/lib/openzeppelin-contracts`):
     - `contracts/MatchingDonationCampaign.sol`
     - Existing `.go` files under `backend/internal/contracts/`, `backend/internal/eth/`, `backend/internal/server/`, and `backend/cmd/cascade-give/` (leave minimal package placeholders or remove until respective streams populate them)
@@ -21,7 +21,7 @@ Establish a conflict-free baseline so that Streams 1–5 can execute concurrentl
 - [x] **Task 0.2 — Pin Shared Go Dependencies**
   - Add `github.com/jackc/pgx/v5` (and `github.com/google/uuid` if used for IDs, or use Postgres `UUID` / `BIGSERIAL` consistently — use `UUID` strings across `domain`) in `backend/go.mod` and run `go mod tidy` so Phase 1 worktrees do not modify `go.mod` or `go.sum`.
 
-- [ ] **Task 0.3 — Define Canonical Domain Types & Errors (`backend/internal/domain/`)**
+- [x] **Task 0.3 — Define Canonical Domain Types & Errors (`backend/internal/domain/`)**
   - Create `backend/internal/domain/models.go` with plain structs (using `common.Address`, `common.Hash`, `*big.Int`, `time.Time`):
     - `CampaignStatus`: `"in_progress"` | `"ended"`
     - `MatchingStatus`: `"in_progress"` | `"settled"`
