@@ -48,7 +48,7 @@ Establish a conflict-free baseline so that Streams 1–5 can execute concurrentl
   - `Service` interface (implemented in Stream 6A `internal/app`, mocked and consumed by Stream 5 `internal/server`):
     - All HTTP-facing operations for Organizations, Public Discovery, and Unsigned Transaction generation
 
-- [ ] **Task 0.5 — Update `AGENTS.md`**
+- [x] **Task 0.5 — Update `AGENTS.md`**
   - Update `AGENTS.md` to reflect the finalized [DESIGN.md](../DESIGN.md) architecture (Postgres persistence, Organization DB keys + zero-gas EIP-155 signing, ERC-20 base-10 token amounts, bearer-token Org write auth, and package layout) so worktree agents follow current guardrails.
 
 ---
