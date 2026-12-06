@@ -59,7 +59,7 @@ Implement the Solidity smart contracts (`CascadeGiveToken`, `CampaignImpactNFT`,
     - Event topic filters and log decoders (`ParseCampaignLog`, `ParseImpactMinted`).
     - Custom error revert decoder (`DecodeRevert(data []byte) error` wrapping `domain.ErrExecutionReverted` with error name + arguments, plus standard `Error(string)` / `Panic(uint256)`).
 
-- [ ] **Task 1.5 — In-Memory EVM Lifecycle & Revert Tests (`contracts_test`)**
+- [x] **Task 1.5 — In-Memory EVM Lifecycle & Revert Tests (`contracts_test`)**
   - Using `go-ethereum` in-memory EVM (`core/vm` + `core/state.StateDB`, Prague rules), write black-box tests in `backend/internal/contracts/contracts_test.go`:
     - Deploy `CGT`, mint balances to test donors and matching donors, deploy `Campaign` via an Org caller, and verify `CampaignImpactNFT` ownership belongs to the Org.
     - Test `approve` + `registerMatchingDonor` + `donate` flows and balance movements.
