@@ -13,7 +13,7 @@ Implement explicit raw JSON-RPC chain interactions (`RPCCaller`), Organization k
 
 ## Tasks
 
-- [ ] **Task 3.1 — Raw JSON-RPC Client & Read Primitives**
+- [x] **Task 3.1 — Raw JSON-RPC Client & Read Primitives**
   - Define `RPCCaller` (`CallContext(ctx, result, method, args...) error`) compatible with `go-ethereum/rpc.Client`.
   - Implement explicit JSON-RPC wrappers without `ethclient.Client`:
     - `ChainID(ctx)` (`eth_chainId`)
