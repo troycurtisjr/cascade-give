@@ -35,7 +35,7 @@ Establish a conflict-free baseline so that Streams 1–5 can execute concurrentl
   - Create `backend/internal/domain/errors.go` with sentinel errors mapped consistently across layers:
     - `ErrNotFound`, `ErrUnauthorized`, `ErrForbidden`, `ErrValidation`, `ErrConflict`, `ErrCampaignEnded`, `ErrContractNotFound`, `ErrExecutionReverted`
 
-- [ ] **Task 0.4 — Define Cross-Stream Interfaces (`backend/internal/domain/interfaces.go`)**
+- [x] **Task 0.4 — Define Cross-Stream Interfaces (`backend/internal/domain/interfaces.go`)**
   - `Store` interface (implemented by Stream 2 `internal/db`, consumed by Stream 4 `internal/monitor` & Stream 6A `internal/app`):
     - Organization CRUD & bearer token hash lookup
     - Campaign creation, single/list/search queries (filter by `org_id`, `status`, text `query`), status update, and `last_scanned_block` cursor update
