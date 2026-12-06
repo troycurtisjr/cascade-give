@@ -23,7 +23,7 @@ Implement the Postgres schema, embedded migration runner, and `pgx/v5` repositor
     - Add indexes on `campaigns(org_id)`, `campaigns(status)`, `donations(campaign_id, block_number, log_index)`, and `impact_nfts(campaign_id, donor_address)`.
   - Implement `*big.Int` ↔ `NUMERIC(78, 0)` text conversion helpers and canonical checksum/lowercase address normalization.
 
-- [ ] **Task 2.2 — Organization & Campaign Repository Methods**
+- [x] **Task 2.2 — Organization & Campaign Repository Methods**
   - Implement `Store` methods on `*PostgresStore` (`pgxpool.Pool`):
     - `CreateOrganization`, `GetOrganization`, `ListOrganizations` (with optional search query on `name`/`mission`), and `GetOrganizationByTokenHash` (mapping missing rows to `domain.ErrNotFound` / auth lookup).
     - `CreateCampaign`, `GetCampaign`, `ListCampaigns` (filtering by `OrgID`, `Status`, and case-insensitive `Query` across campaign/org name & description).
