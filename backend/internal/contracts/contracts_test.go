@@ -225,7 +225,14 @@ func TestContracts_FullLifecycleAndCascadingSettlementInEVM(t *testing.T) {
 	mintCGT(matcherA, 500)
 	mintCGT(matcherB, 500)
 
-	// 2. Validate Campaign constructor error conditions, then deploy Campaign via Org.
+	// 2. Validate Campaign & CampaignImpactNFT constructor error conditions, then deploy Campaign via Org.
+	nftABI := contracts.CampaignImpactNFTABI()
+	nftBin := contracts.CampaignImpactNFTBytecode()
+	badNFTOwnerArgs, _ := nftABI.Pack("", common.Address{}, cgtAddr)
+	h.expectCreateRevert(org, append(append([]byte(nil), nftBin...), badNFTOwnerArgs...), "OwnableInvalidOwner")
+	badNFTCampaignArgs, _ := nftABI.Pack("", org, common.Address{})
+	h.expectCreateRevert(org, append(append([]byte(nil), nftBin...), badNFTCampaignArgs...), "ZeroAddress()")
+
 	badZeroToken, _ := codec.PackDeployCampaign(common.Address{}, endTime, beneficiary)
 	h.expectCreateRevert(org, badZeroToken, "ZeroAddress()")
 
@@ -323,6 +330,13 @@ func TestContracts_FullLifecycleAndCascadingSettlementInEVM(t *testing.T) {
 	}
 	if !foundNewMatcherA {
 		t.Fatal("expected NewMatchingDonor log from Campaign")
+	}
+
+	compCall, _ := contracts.PackMatchingCommitment(matcherA)
+	compOut, _ := h.mustCall(stranger, campaignAddr, compCall)
+	compVal, _ := contracts.UnpackMatchingCommitment(compOut)
+	if compVal.Int64() != 100 {
+		t.Fatalf("expected matchingCommitments(matcherA) == 100, got %s", compVal.String())
 	}
 
 	// Duplicate registration by matcherA reverts with MatchingDonorAlreadyRegistered.
@@ -503,7 +517,7 @@ func TestContracts_FullLifecycleAndCascadingSettlementInEVM(t *testing.T) {
 	_, mint1Logs := h.mustCall(org, nftAddr, mintD1ACall)
 	var mintedEv *domain.ImpactMintedEvent
 	for _, l := range mint1Logs {
-		if l.Address == nftAddr && len(l.Topics) == 4 && l.Topics[0] == contracts.CampaignImpactNFTABI().Events["ImpactMinted"].ID {
+		if l.Address == nftAddr && len(l.Topics) == 4 && l.Topics[0] == nftABI.Events["ImpactMinted"].ID {
 			ev, err := codec.ParseImpactMinted(*l)
 			if err != nil {
 				t.Fatalf("ParseImpactMinted: %v", err)
@@ -563,8 +577,34 @@ func TestContracts_FullLifecycleAndCascadingSettlementInEVM(t *testing.T) {
 	burn999Call, _ := codec.PackBurnImpactNFT(big.NewInt(999))
 	h.expectRevert(org, nftAddr, burn999Call, "ERC721NonexistentToken(999)")
 
-	h.mustCall(org, nftAddr, burn1Call)
+	_, burnLogs := h.mustCall(org, nftAddr, burn1Call)
+	var sawImpactBurned bool
+	impactBurnedTopic := nftABI.Events["ImpactBurned"].ID
+	for _, l := range burnLogs {
+		if l.Address == nftAddr && len(l.Topics) == 4 && l.Topics[0] == impactBurnedTopic {
+			burnedTokenID := new(big.Int).SetBytes(l.Topics[1].Bytes())
+			burnedDonor := common.BytesToAddress(l.Topics[2].Bytes())
+			burnedMatcher := common.BytesToAddress(l.Topics[3].Bytes())
+			if burnedTokenID.Int64() != 1 || burnedDonor != donor1 || burnedMatcher != matcherA {
+				t.Fatalf("unexpected ImpactBurned topics: id=%s donor=%s matcher=%s", burnedTokenID, burnedDonor.Hex(), burnedMatcher.Hex())
+			}
+			sawImpactBurned = true
+		}
+	}
+	if !sawImpactBurned {
+		t.Fatal("expected ImpactBurned event log")
+	}
+
 	h.expectRevert(stranger, nftAddr, ownerOf1Call, "ERC721NonexistentToken(1)")
+
+	impact1ClearedOut, _ := h.mustCall(stranger, nftAddr, impact1Call)
+	impact1Cleared, err := contracts.UnpackImpactData(impact1ClearedOut)
+	if err != nil {
+		t.Fatalf("UnpackImpactData(1) after burn: %v", err)
+	}
+	if impact1Cleared.Donor != (common.Address{}) || impact1Cleared.MatchingDonor != (common.Address{}) || impact1Cleared.ImpactAmount.Sign() != 0 {
+		t.Fatalf("expected deleted impactData(1) after burn, got %+v", impact1Cleared)
+	}
 
 	activeCall, _ := contracts.PackHasActiveImpactNFT(donor1, matcherA)
 	activeOut, _ := h.mustCall(stranger, nftAddr, activeCall)
@@ -578,7 +618,7 @@ func TestContracts_FullLifecycleAndCascadingSettlementInEVM(t *testing.T) {
 	_, remintLogs := h.mustCall(org, nftAddr, mintD1ARemintCall)
 	var remintedID *big.Int
 	for _, l := range remintLogs {
-		if l.Address == nftAddr && len(l.Topics) == 4 && l.Topics[0] == contracts.CampaignImpactNFTABI().Events["ImpactMinted"].ID {
+		if l.Address == nftAddr && len(l.Topics) == 4 && l.Topics[0] == nftABI.Events["ImpactMinted"].ID {
 			ev, err := codec.ParseImpactMinted(*l)
 			if err != nil {
 				t.Fatalf("ParseImpactMinted on re-mint: %v", err)
