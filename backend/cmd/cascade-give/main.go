@@ -67,9 +67,9 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	}
 	defer rpcClient.Close()
 
-	transferService := eth.NewService(rpcClient, keyStore, eth.WithLogger(logger))
+	ethService := eth.NewService(rpcClient, keyStore, eth.WithLogger(logger))
 
-	srv := server.New(logger, transferService)
+	srv := server.New(logger, ethService, server.WithCampaignManager(ethService))
 	httpServer := &http.Server{
 		Addr:              ":" + port,
 		Handler:           srv.Handler(),

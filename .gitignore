@@ -4,4 +4,8 @@ backend/cascade-give
 *.exe
 *.test
 *.out
+
+# Compiled Solidity artifacts
+backend/internal/contracts/artifacts/
+
 skills

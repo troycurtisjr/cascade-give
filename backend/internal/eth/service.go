@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math/big"
+	"strings"
 	"sync"
 	"time"
 
@@ -15,12 +16,14 @@ import (
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/rlp"
+	"github.com/ethereum/go-ethereum/rpc"
+	"github.com/troycurtisjr/cascade-give/internal/contracts"
 )
 
 const defaultReceiptPollInterval = 200 * time.Millisecond
 
-// ErrTransactionReverted indicates that the transaction was mined with a failed status.
-var ErrTransactionReverted = errors.New("transaction reverted")
+// ErrExecutionReverted indicates that EVM execution reverted during gas estimation, call, or mined execution.
+var ErrExecutionReverted = errors.New("execution reverted")
 
 // RPCCaller defines the low-level JSON-RPC call primitive (implemented by *rpc.Client).
 type RPCCaller interface {
@@ -44,18 +47,39 @@ type TransferResult struct {
 	GasUsed         uint64
 }
 
+type txParams struct {
+	from  common.Address
+	to    *common.Address
+	value *big.Int
+	data  []byte
+}
+
 type estimateGasArgs struct {
 	From     string `json:"from"`
-	To       string `json:"to"`
+	To       string `json:"to,omitempty"`
 	GasPrice string `json:"gasPrice,omitempty"`
-	Value    string `json:"value"`
+	Value    string `json:"value,omitempty"`
+	Data     string `json:"data,omitempty"`
+}
+
+type callArgs struct {
+	To   string `json:"to"`
+	Data string `json:"data"`
+}
+
+type rpcLog struct {
+	Address common.Address `json:"address"`
+	Topics  []common.Hash  `json:"topics"`
+	Data    hexutil.Bytes  `json:"data"`
 }
 
 type rpcTransactionReceipt struct {
-	TransactionHash common.Hash    `json:"transactionHash"`
-	BlockNumber     hexutil.Uint64 `json:"blockNumber"`
-	GasUsed         hexutil.Uint64 `json:"gasUsed"`
-	Status          hexutil.Uint64 `json:"status"`
+	TransactionHash common.Hash     `json:"transactionHash"`
+	ContractAddress *common.Address `json:"contractAddress"`
+	BlockNumber     hexutil.Uint64  `json:"blockNumber"`
+	GasUsed         hexutil.Uint64  `json:"gasUsed"`
+	Status          hexutil.Uint64  `json:"status"`
+	Logs            []rpcLog        `json:"logs"`
 }
 
 // ServiceOption customizes a Service instance.
@@ -79,8 +103,8 @@ func WithLogger(logger *slog.Logger) ServiceOption {
 	}
 }
 
-// Service creates, signs, RLP-encodes, broadcasts, and confirms Ethereum value transfers
-// using explicit JSON-RPC primitives.
+// Service creates, signs, RLP-encodes, broadcasts, and confirms Ethereum transactions
+// and contract interactions using explicit JSON-RPC primitives.
 type Service struct {
 	rpc          RPCCaller
 	keyStore     *KeyStore
@@ -112,12 +136,33 @@ func (s *Service) Transfer(ctx context.Context, req TransferRequest) (*TransferR
 		return nil, errors.New("transfer value must be positive")
 	}
 
-	privKey, unlock, err := s.keyStore.Acquire(req.From)
+	to := req.To
+	receipt, err := s.executeTransaction(ctx, txParams{
+		from:  req.From,
+		to:    &to,
+		value: req.Value,
+	})
 	if err != nil {
 		return nil, err
 	}
 
-	txHashHex, err := s.buildSignAndSend(ctx, privKey, req)
+	return &TransferResult{
+		TransactionHash: receipt.TransactionHash,
+		From:            req.From,
+		To:              req.To,
+		Value:           new(big.Int).Set(req.Value),
+		BlockNumber:     uint64(receipt.BlockNumber),
+		GasUsed:         uint64(receipt.GasUsed),
+	}, nil
+}
+
+func (s *Service) executeTransaction(ctx context.Context, params txParams) (*rpcTransactionReceipt, error) {
+	privKey, unlock, err := s.keyStore.Acquire(params.from)
+	if err != nil {
+		return nil, err
+	}
+
+	txHashHex, err := s.buildSignAndSend(ctx, privKey, params)
 	unlock()
 	if err != nil {
 		return nil, err
@@ -128,28 +173,23 @@ func (s *Service) Transfer(ctx context.Context, req TransferRequest) (*TransferR
 	if err != nil {
 		return nil, err
 	}
-	if uint64(receipt.Status) != types.ReceiptStatusSuccessful {
-		return nil, fmt.Errorf("%w: tx %s", ErrTransactionReverted, txHash.Hex())
+	if receipt.TransactionHash == (common.Hash{}) {
+		receipt.TransactionHash = txHash
 	}
-
-	return &TransferResult{
-		TransactionHash: txHash,
-		From:            req.From,
-		To:              req.To,
-		Value:           new(big.Int).Set(req.Value),
-		BlockNumber:     uint64(receipt.BlockNumber),
-		GasUsed:         uint64(receipt.GasUsed),
-	}, nil
+	if uint64(receipt.Status) != types.ReceiptStatusSuccessful {
+		return nil, fmt.Errorf("%w: tx %s", ErrExecutionReverted, txHash.Hex())
+	}
+	return receipt, nil
 }
 
-func (s *Service) buildSignAndSend(ctx context.Context, privKey *ecdsa.PrivateKey, req TransferRequest) (string, error) {
+func (s *Service) buildSignAndSend(ctx context.Context, privKey *ecdsa.PrivateKey, params txParams) (string, error) {
 	chainID, err := s.getChainID(ctx)
 	if err != nil {
 		return "", fmt.Errorf("eth_chainId: %w", err)
 	}
 
 	var rawNonce hexutil.Uint64
-	if err := s.rpcCall(ctx, &rawNonce, "eth_getTransactionCount", req.From.Hex(), "pending"); err != nil {
+	if err := s.rpcCall(ctx, &rawNonce, "eth_getTransactionCount", params.from.Hex(), "pending"); err != nil {
 		return "", fmt.Errorf("eth_getTransactionCount: %w", err)
 	}
 
@@ -158,27 +198,46 @@ func (s *Service) buildSignAndSend(ctx context.Context, privKey *ecdsa.PrivateKe
 		return "", fmt.Errorf("eth_gasPrice: %w", err)
 	}
 
-	var rawGasLimit hexutil.Uint64
-	err = s.rpcCall(ctx, &rawGasLimit, "eth_estimateGas", estimateGasArgs{
-		From:     req.From.Hex(),
-		To:       req.To.Hex(),
+	estArgs := estimateGasArgs{
+		From:     params.from.Hex(),
 		GasPrice: rawGasPrice.String(),
-		Value:    hexutil.EncodeBig(req.Value),
-	})
-	if err != nil {
-		return "", fmt.Errorf("eth_estimateGas: %w", err)
+	}
+	if params.to != nil {
+		estArgs.To = params.to.Hex()
+	}
+	if params.value != nil && params.value.Sign() > 0 {
+		estArgs.Value = hexutil.EncodeBig(params.value)
+	}
+	if len(params.data) > 0 {
+		estArgs.Data = hexutil.Encode(params.data)
 	}
 
-	to := req.To
+	var rawGasLimit hexutil.Uint64
+	if err := s.rpcCall(ctx, &rawGasLimit, "eth_estimateGas", estArgs, "latest"); err != nil {
+		return "", classifyRPCError("eth_estimateGas", err)
+	}
+
+	txValue := new(big.Int)
+	if params.value != nil {
+		txValue.Set(params.value)
+	}
+
+	var toPtr *common.Address
+	if params.to != nil {
+		toCopy := *params.to
+		toPtr = &toCopy
+	}
+
 	tx := types.NewTx(&types.LegacyTx{
 		Nonce:    uint64(rawNonce),
 		GasPrice: rawGasPrice.ToInt(),
 		Gas:      uint64(rawGasLimit),
-		To:       &to,
-		Value:    req.Value,
+		To:       toPtr,
+		Value:    txValue,
+		Data:     params.data,
 	})
 
-	return s.signAndSendTxn(ctx, tx, chainID, req.From, privKey)
+	return s.signAndSendTxn(ctx, tx, chainID, params.from, privKey)
 }
 
 func (s *Service) signAndSendTxn(
@@ -260,4 +319,25 @@ func (s *Service) waitForReceipt(ctx context.Context, txHash common.Hash) (*rpcT
 
 func (s *Service) rpcCall(ctx context.Context, result any, method string, args ...any) error {
 	return s.rpc.CallContext(ctx, result, method, args...)
+}
+
+func classifyRPCError(op string, err error) error {
+	var dataErr rpc.DataError
+	if errors.As(err, &dataErr) {
+		if rawStr, ok := dataErr.ErrorData().(string); ok {
+			if rawBytes, decErr := hexutil.Decode(rawStr); decErr == nil {
+				if reason := contracts.FormatRevertData(rawBytes); reason != "" {
+					return fmt.Errorf("%s: %w: %s", op, ErrExecutionReverted, reason)
+				}
+			}
+		}
+	}
+
+	var rpcErr rpc.Error
+	isRevertCode := errors.As(err, &rpcErr) && rpcErr.ErrorCode() == 3
+	if isRevertCode || strings.Contains(strings.ToLower(err.Error()), "revert") {
+		return fmt.Errorf("%s: %w (%v)", op, ErrExecutionReverted, err)
+	}
+
+	return fmt.Errorf("%s: %w", op, err)
 }

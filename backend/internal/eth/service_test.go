@@ -210,8 +210,8 @@ func TestService_Transfer_ErrorCases(t *testing.T) {
 			To:    to,
 			Value: big.NewInt(100),
 		})
-		if !errors.Is(err, eth.ErrTransactionReverted) {
-			t.Fatalf("expected ErrTransactionReverted, got %v", err)
+		if !errors.Is(err, eth.ErrExecutionReverted) {
+			t.Fatalf("expected ErrExecutionReverted, got %v", err)
 		}
 	})
 

@@ -95,7 +95,7 @@ func (s *Server) handleCreateTransfer(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		switch {
-		case errors.Is(err, eth.ErrUnknownAccount), errors.Is(err, eth.ErrTransactionReverted):
+		case errors.Is(err, eth.ErrUnknownAccount), errors.Is(err, eth.ErrExecutionReverted):
 			s.writeJSON(r.Context(), w, http.StatusUnprocessableEntity, errorResponse{
 				Error: err.Error(),
 			})

@@ -1,13 +1,21 @@
 [tools]
 go = "1.27.4"
+"github:ethereum/solidity" = "0.8.38"
+
+[tasks.generate]
+description = "Run go generate (compiles Solidity smart contracts)"
+dir = "backend"
+run = "go generate ./..."
 
 [tasks.build]
 description = "Build the cascade-give backend binary"
+depends = ["generate"]
 dir = "backend"
 run = "go build -o bin/cascade-give ./cmd/cascade-give"
 
 [tasks.test]
 description = "Run backend Go tests"
+depends = ["generate"]
 dir = "backend"
 run = "go test ./..."
 
