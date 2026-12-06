@@ -13,7 +13,7 @@ Implement the `chi/v5` HTTP router, Organization bearer-token authentication mid
 
 ## Tasks
 
-- [ ] **Task 5.1 — Router Scaffolding, Strict JSON Codec & Auth Middleware**
+- [x] **Task 5.1 — Router Scaffolding, Strict JSON Codec & Auth Middleware**
   - Set up `chi/v5` router (`NewHandler(svc domain.Service) http.Handler`) with `GET /healthz`.
   - Enforce strict JSON request decoding:
     - `64 KiB` body limit via `http.MaxBytesReader`
