@@ -13,7 +13,7 @@ Implement explicit raw JSON-RPC chain interactions (`RPCCaller`), Organization k
 
 ## Tasks
 
-- [ ] **Task 3.1 — Raw JSON-RPC Client & Read Primitives**
+- [x] **Task 3.1 — Raw JSON-RPC Client & Read Primitives**
   - Define `RPCCaller` (`CallContext(ctx, result, method, args...) error`) compatible with `go-ethereum/rpc.Client`.
   - Implement explicit JSON-RPC wrappers without `ethclient.Client`:
     - `ChainID(ctx)` (`eth_chainId`)
@@ -24,7 +24,7 @@ Implement explicit raw JSON-RPC chain interactions (`RPCCaller`), Organization k
     - `CallContract(ctx, to, data)` (`eth_call` at `"latest"`, extracting revert data on RPC errors)
     - `FilterLogs(ctx, addresses, fromBlock, toBlock, topics)` (`eth_getLogs`)
 
-- [ ] **Task 3.2 — Key Generation & Nonce-Locked Offline Signer**
+- [x] **Task 3.2 — Key Generation & Nonce-Locked Offline Signer**
   - Implement `GenerateAccount()` using `crypto.GenerateKey()`, returning `(common.Address, privateKeyHex string, error)`.
   - Implement per-address mutex locking (`NonceLocker` keyed by `common.Address`) so concurrent transactions from the same Organization key (e.g., settling multiple matching donors or minting multiple Impact NFTs) never collide on nonces:
     - Acquire the per-address lock → fetch `PendingNonceAt` → estimate gas (with sensible fallback/headroom) → construct `types.LegacyTx` with `GasPrice = 0` → sign offline with `types.NewEIP155Signer(chainID)` → RLP-encode and broadcast via `eth_sendRawTransaction` → **release the per-address lock** before polling for the receipt.
@@ -32,7 +32,7 @@ Implement explicit raw JSON-RPC chain interactions (`RPCCaller`), Organization k
     - Returns receipt (including `ContractAddress` on deploys, `BlockNumber`, `Logs`).
     - If `receipt.Status == 0`, replays the call via `eth_call` at `receipt.BlockNumber` (or inspects revert reason) and decodes revert data into `domain.ErrExecutionReverted`.
 
-- [ ] **Task 3.3 — ERC-20 Allowance & Unsigned Transaction Sequence Builder**
+- [x] **Task 3.3 — ERC-20 Allowance & Unsigned Transaction Sequence Builder**
   - Implement minimal standard ERC-20 ABI helpers inside `internal/eth` for `allowance(address,address)` and `approve(address,uint256)` so `internal/eth` has zero compile-time dependency on Stream 1 (`internal/contracts`).
   - Implement `BuildTokenCallTxs(ctx, params)` (given `From`, `TokenAddress`, `SpenderAndTarget`, `Amount`, `CallData`, `CallDescription`):
     - Verifies `TokenAddress` and `SpenderAndTarget` have deployed bytecode (`EnsureContractDeployed`).
@@ -44,7 +44,7 @@ Implement explicit raw JSON-RPC chain interactions (`RPCCaller`), Organization k
     - If `allowance >= Amount`:
       - Estimates gas for `CallData` (surfacing any revert immediately as `domain.ErrExecutionReverted`) and returns `[Tx1]` with `Nonce = N`.
 
-- [ ] **Task 3.4 — Mock-RPC Unit Test Suite (`eth_test`)**
+- [x] **Task 3.4 — Mock-RPC Unit Test Suite (`eth_test`)**
   - Write black-box tests in `backend/internal/eth/eth_test.go` using a mock `RPCCaller`:
     - RLP-decode raw hex payloads sent to `eth_sendRawTransaction` and recover the sender via `types.Sender(types.NewEIP155Signer(chainID), tx)` to verify EIP-155 signatures, `GasPrice == 0`, destination, and calldata.
     - Test concurrent sends from the same Organization private key and verify strictly sequential nonces and lock release prior to receipt polling.
