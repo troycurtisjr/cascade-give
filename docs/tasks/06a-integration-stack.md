@@ -13,7 +13,7 @@ Wire all Phase 1 packages into a cohesive `domain.Service` implementation and mi
 
 ## Tasks
 
-- [ ] **Task 6A.1 — Application Coordinator (`backend/internal/app/`)**
+- [x] **Task 6A.1 — Application Coordinator (`backend/internal/app/`)**
   - Implement `domain.Service` and the chain adapter required by `internal/monitor`, bridging `contracts`, `eth`, and `db`:
     - **Org Signup**: generate Ethereum keypair (`eth.GenerateAccount`), generate cryptographically random bearer token (`crypto/rand`), store SHA-256 token hash + keypair in `db`, return plaintext token once.
     - **Org Auth**: SHA-256 hash incoming bearer token and resolve via `db.GetOrganizationByTokenHash`.
@@ -22,7 +22,7 @@ Wire all Phase 1 packages into a cohesive `domain.Service` implementation and mi
     - **Unsigned Tx Builders**: verify campaign is `in_progress` and before `endTime`; pack `donate(amount)` or `registerMatchingDonor(amount)` via `contracts`; delegate to `eth.BuildTokenCallTxs` to return `[approve, call]` or `[call]`.
   - Write unit/integration glue tests in `backend/internal/app/app_test.go`.
 
-- [ ] **Task 6A.2 — Microservice Entrypoint (`backend/cmd/cascade-give/`)**
+- [x] **Task 6A.2 — Microservice Entrypoint (`backend/cmd/cascade-give/`)**
   - Configure via environment variables with sensible local defaults:
     - `DATABASE_URL` (default local Postgres URL)
     - `RPC_URL` (default `http://localhost:8545`)
@@ -31,7 +31,7 @@ Wire all Phase 1 packages into a cohesive `domain.Service` implementation and mi
     - `LOG_BATCH_SIZE` (default `500`)
   - On startup: connect `pgxpool`, run `db.Migrate`, connect JSON-RPC client, start `monitor.Run(ctx)` in a managed goroutine, and serve `server.NewHandler` with structured `slog` logging and graceful `SIGINT`/`SIGTERM` shutdown.
 
-- [ ] **Task 6A.3 — Dockerfile, Docker Compose & `mise.toml` Tasks**
+- [x] **Task 6A.3 — Dockerfile, Docker Compose & `mise.toml` Tasks**
   - Create a multi-stage `Dockerfile` building `cascade-give` (using pre-generated embedded contract artifacts or `solc` stage).
   - Update `docker-compose.yml` to run:
     - `besu` (`:8545` HTTP / `:8546` WS, zero-gas Prague QBFT dev chain)

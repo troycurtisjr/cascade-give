@@ -43,6 +43,46 @@ services:
       interval: 5s
       timeout: 5s
       retries: 20
+
+  postgres:
+    image: postgres:17-alpine
+    ports:
+      - 5432:5432
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: cascade_give
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d cascade_give"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  cascade-give:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - 8080:8080
+    environment:
+      DATABASE_URL: postgres://postgres:postgres@postgres:5432/cascade_give?sslmode=disable
+      RPC_URL: http://besu:8545
+      LISTEN_ADDR: :8080
+      POLL_INTERVAL: 2s
+      LOG_BATCH_SIZE: "500"
+    depends_on:
+      besu:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget --spider -q http://localhost:8080/healthz || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
 configs:
   # Validator node key; its address (0x950bffd0f9ed35b37879c186ae770d2c94f08147)
   # is encoded in genesis extraData — it is not recommended to change these.
@@ -84,3 +124,6 @@ configs:
           "a0Ee7A142d267C1f36714E4a8F75612F20a79720": { "balance": "0xd3c21bcecceda1000000" }
         }
       }
+
+volumes:
+  pgdata:
