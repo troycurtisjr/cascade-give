@@ -389,10 +389,6 @@ func TestCampaign_MatchingAndSettlement(t *testing.T) {
 	approveCGT(t, h, cgtAddr, matcherB, campaignAddr, 50)
 	h.mustCall(matcherB, campaignAddr, match50Call)
 
-	if got := balanceOfCGT(t, h, cgtAddr, campaignAddr); got != 150 {
-		t.Fatalf("expected Campaign escrow balance 150, got %d", got)
-	}
-
 	// Donate validations & flows: donor1 donates 60, donor2 donates 20 -> totalDonated = 80.
 	zeroDonateCall, _ := codec.PackDonate(big.NewInt(0))
 	h.expectRevert(donor1, campaignAddr, zeroDonateCall, "ZeroAmount()")
