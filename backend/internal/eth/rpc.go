@@ -115,8 +115,7 @@ type Client struct {
 	chainIDMu     sync.Mutex
 	cachedChainID *big.Int
 
-	nonceMu sync.Mutex
-	locks   map[common.Address]*sync.Mutex
+	nonces *NonceLocker
 
 	sentTxMu  sync.Mutex
 	sentTxMap map[common.Hash]CallMsg
@@ -133,7 +132,7 @@ func NewClient(caller RPCCaller, opts ...Option) *Client {
 		callGasLimit:        defaultCallGasLimit,
 		approveGasLimit:     defaultApproveGasLimit,
 		tokenCallGasLimit:   defaultTokenCallGasLimit,
-		locks:               make(map[common.Address]*sync.Mutex),
+		nonces:              NewNonceLocker(),
 		sentTxMap:           make(map[common.Hash]CallMsg),
 	}
 	for _, opt := range opts {
@@ -160,6 +159,46 @@ func (c *Client) Close() {
 	if c != nil && c.rawClient != nil {
 		c.rawClient.Close()
 	}
+}
+
+func (c *Client) recordSentTx(hash common.Hash, from common.Address, to *common.Address, data []byte, value *big.Int, gas uint64) {
+	c.sentTxMu.Lock()
+	defer c.sentTxMu.Unlock()
+	if _, exists := c.sentTxMap[hash]; !exists {
+		c.sentTxOrd = append(c.sentTxOrd, hash)
+		if len(c.sentTxOrd) > maxTrackedSentTxs {
+			oldest := c.sentTxOrd[0]
+			c.sentTxOrd = c.sentTxOrd[1:]
+			delete(c.sentTxMap, oldest)
+		}
+	}
+	var toCopy *common.Address
+	if to != nil {
+		addr := *to
+		toCopy = &addr
+	}
+	c.sentTxMap[hash] = CallMsg{
+		From:     from,
+		To:       toCopy,
+		Gas:      gas,
+		GasPrice: new(big.Int),
+		Value:    new(big.Int).Set(value),
+		Data:     bytes.Clone(data),
+	}
+}
+
+func (c *Client) sentTxCall(hash common.Hash) (CallMsg, bool) {
+	c.sentTxMu.Lock()
+	defer c.sentTxMu.Unlock()
+	msg, ok := c.sentTxMap[hash]
+	if !ok {
+		return CallMsg{}, false
+	}
+	if msg.Value != nil {
+		msg.Value = new(big.Int).Set(msg.Value)
+	}
+	msg.Data = bytes.Clone(msg.Data)
+	return msg, true
 }
 
 // ChainID queries eth_chainId and returns the network's chain ID.

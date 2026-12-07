@@ -24,7 +24,7 @@ Implement explicit raw JSON-RPC chain interactions (`RPCCaller`), Organization k
     - `CallContract(ctx, to, data)` (`eth_call` at `"latest"`, extracting revert data on RPC errors)
     - `FilterLogs(ctx, addresses, fromBlock, toBlock, topics)` (`eth_getLogs`)
 
-- [ ] **Task 3.2 — Key Generation & Nonce-Locked Offline Signer**
+- [x] **Task 3.2 — Key Generation & Nonce-Locked Offline Signer**
   - Implement `GenerateAccount()` using `crypto.GenerateKey()`, returning `(common.Address, privateKeyHex string, error)`.
   - Implement per-address mutex locking (`NonceLocker` keyed by `common.Address`) so concurrent transactions from the same Organization key (e.g., settling multiple matching donors or minting multiple Impact NFTs) never collide on nonces:
     - Acquire the per-address lock → fetch `PendingNonceAt` → estimate gas (with sensible fallback/headroom) → construct `types.LegacyTx` with `GasPrice = 0` → sign offline with `types.NewEIP155Signer(chainID)` → RLP-encode and broadcast via `eth_sendRawTransaction` → **release the per-address lock** before polling for the receipt.
