@@ -132,24 +132,39 @@ func (h *evmHarness) expectCreateRevert(from common.Address, initCode []byte, wa
 	}
 }
 
-func TestContracts_FullLifecycleAndCascadingSettlementInEVM(t *testing.T) {
-	const (
-		startTime = uint64(1_750_000_000)
-		endTime   = startTime + 3600
-	)
+const (
+	lifecycleStartTime = uint64(1_750_000_000)
+	lifecycleEndTime   = lifecycleStartTime + 3600
+)
 
-	cgtAdmin := common.HexToAddress("0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266")
-	org := common.HexToAddress("0x70997970C51812dc3A010C7d01b50e0d17dc79C8")
-	beneficiary := common.HexToAddress("0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC")
-	donor1 := common.HexToAddress("0x90F79bf6EB2c4f870365E785982E1f101E93b906")
-	donor2 := common.HexToAddress("0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65")
-	matcherA := common.HexToAddress("0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc")
-	matcherB := common.HexToAddress("0x976EA74026E726554dB657fA54763abd0C3a0aa9")
-	stranger := common.HexToAddress("0x14dC79964da2C08b23698B3D3cc7Ca32193d9955")
-	nftRecipient := common.HexToAddress("0x23618e81E3f5cdF7f54C3d65f7FBc0aBf5B21E8f")
+var (
+	cgtAdmin     = common.HexToAddress("0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266")
+	org          = common.HexToAddress("0x70997970C51812dc3A010C7d01b50e0d17dc79C8")
+	beneficiary  = common.HexToAddress("0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC")
+	donor1       = common.HexToAddress("0x90F79bf6EB2c4f870365E785982E1f101E93b906")
+	donor2       = common.HexToAddress("0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65")
+	matcherA     = common.HexToAddress("0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc")
+	matcherB     = common.HexToAddress("0x976EA74026E726554dB657fA54763abd0C3a0aa9")
+	stranger     = common.HexToAddress("0x14dC79964da2C08b23698B3D3cc7Ca32193d9955")
+	nftRecipient = common.HexToAddress("0x23618e81E3f5cdF7f54C3d65f7FBc0aBf5B21E8f")
+)
+
+func TestCGT_DeployMetadataAndMint(t *testing.T) {
+	h, cgtAddr := setupCGT(t)
+	for _, account := range []common.Address{donor1, donor2, matcherA, matcherB} {
+		if got := balanceOfCGT(t, h, cgtAddr, account); got != 500 {
+			t.Fatalf("expected balance 500 for %s, got %d", account.Hex(), got)
+		}
+	}
+}
+
+// setupCGT deploys the CascadeGiveToken, verifies its metadata and owner-only
+// minting, and mints 500 CGT to each donor/matcher account.
+func setupCGT(t *testing.T) (*evmHarness, common.Address) {
+	t.Helper()
 
 	// Note: All accounts start with 0 ETH, matching zero-gas Besu behavior.
-	h := newEVMHarness(t, startTime)
+	h := newEVMHarness(t, lifecycleStartTime)
 	codec := contracts.NewCodec()
 
 	// 1. Deploy CascadeGiveToken (CGT) and verify metadata & owner-only minting.
@@ -162,24 +177,10 @@ func TestContracts_FullLifecycleAndCascadingSettlementInEVM(t *testing.T) {
 		t.Fatalf("deploy CGT: %v (%v)", err, codec.DecodeRevert(ret))
 	}
 
-	cgtABI := contracts.CascadeGiveTokenABI()
-	callCGTString := func(method string) string {
-		t.Helper()
-		data, err := cgtABI.Pack(method)
-		if err != nil {
-			t.Fatalf("pack %s: %v", method, err)
-		}
-		out, _ := h.mustCall(stranger, cgtAddr, data)
-		vals, err := cgtABI.Unpack(method, out)
-		if err != nil {
-			t.Fatalf("unpack %s: %v", method, err)
-		}
-		return vals[0].(string)
-	}
-	if got := callCGTString("name"); got != "Cascade Give Token" {
+	if got := callCGTString(t, h, cgtAddr, "name"); got != "Cascade Give Token" {
 		t.Fatalf("expected token name 'Cascade Give Token', got %q", got)
 	}
-	if got := callCGTString("symbol"); got != "CGT" {
+	if got := callCGTString(t, h, cgtAddr, "symbol"); got != "CGT" {
 		t.Fatalf("expected token symbol 'CGT', got %q", got)
 	}
 
@@ -190,42 +191,65 @@ func TestContracts_FullLifecycleAndCascadingSettlementInEVM(t *testing.T) {
 	}
 	h.expectRevert(stranger, cgtAddr, unauthMint, "OwnableUnauthorizedAccount("+stranger.Hex()+")")
 
-	mintCGT := func(to common.Address, amount int64) {
-		t.Helper()
-		data, err := contracts.PackMintCGT(to, big.NewInt(amount))
-		if err != nil {
-			t.Fatalf("PackMintCGT: %v", err)
-		}
-		h.mustCall(cgtAdmin, cgtAddr, data)
-	}
-	balanceOfCGT := func(account common.Address) int64 {
-		t.Helper()
-		data, err := contracts.PackBalanceOfERC20(account)
-		if err != nil {
-			t.Fatalf("PackBalanceOfERC20: %v", err)
-		}
-		out, _ := h.mustCall(stranger, cgtAddr, data)
-		bal, err := contracts.UnpackBalanceOfERC20(out)
-		if err != nil {
-			t.Fatalf("UnpackBalanceOfERC20: %v", err)
-		}
-		return bal.Int64()
-	}
-	approveCGT := func(owner, spender common.Address, amount int64) {
-		t.Helper()
-		data, err := contracts.PackApproveERC20(spender, big.NewInt(amount))
-		if err != nil {
-			t.Fatalf("PackApproveERC20: %v", err)
-		}
-		h.mustCall(owner, cgtAddr, data)
-	}
+	mintCGT(t, h, cgtAddr, donor1, 500)
+	mintCGT(t, h, cgtAddr, donor2, 500)
+	mintCGT(t, h, cgtAddr, matcherA, 500)
+	mintCGT(t, h, cgtAddr, matcherB, 500)
 
-	mintCGT(donor1, 500)
-	mintCGT(donor2, 500)
-	mintCGT(matcherA, 500)
-	mintCGT(matcherB, 500)
+	return h, cgtAddr
+}
 
-	// 2. Validate Campaign & CampaignImpactNFT constructor error conditions, then deploy Campaign via Org.
+func callCGTString(t *testing.T, h *evmHarness, cgtAddr common.Address, method string) string {
+	t.Helper()
+	cgtABI := contracts.CascadeGiveTokenABI()
+	data, err := cgtABI.Pack(method)
+	if err != nil {
+		t.Fatalf("pack %s: %v", method, err)
+	}
+	out, _ := h.mustCall(stranger, cgtAddr, data)
+	vals, err := cgtABI.Unpack(method, out)
+	if err != nil {
+		t.Fatalf("unpack %s: %v", method, err)
+	}
+	return vals[0].(string)
+}
+
+func mintCGT(t *testing.T, h *evmHarness, cgtAddr, to common.Address, amount int64) {
+	t.Helper()
+	data, err := contracts.PackMintCGT(to, big.NewInt(amount))
+	if err != nil {
+		t.Fatalf("PackMintCGT: %v", err)
+	}
+	h.mustCall(cgtAdmin, cgtAddr, data)
+}
+
+func balanceOfCGT(t *testing.T, h *evmHarness, cgtAddr, account common.Address) int64 {
+	t.Helper()
+	data, err := contracts.PackBalanceOfERC20(account)
+	if err != nil {
+		t.Fatalf("PackBalanceOfERC20: %v", err)
+	}
+	out, _ := h.mustCall(stranger, cgtAddr, data)
+	bal, err := contracts.UnpackBalanceOfERC20(out)
+	if err != nil {
+		t.Fatalf("UnpackBalanceOfERC20: %v", err)
+	}
+	return bal.Int64()
+}
+
+func approveCGT(t *testing.T, h *evmHarness, cgtAddr, owner, spender common.Address, amount int64) {
+	t.Helper()
+	data, err := contracts.PackApproveERC20(spender, big.NewInt(amount))
+	if err != nil {
+		t.Fatalf("PackApproveERC20: %v", err)
+	}
+	h.mustCall(owner, cgtAddr, data)
+}
+
+func TestCampaign_ConstructorErrors(t *testing.T) {
+	h, cgtAddr := setupCGT(t)
+	codec := contracts.NewCodec()
+
 	nftABI := contracts.CampaignImpactNFTABI()
 	nftBin := contracts.CampaignImpactNFTBytecode()
 	badNFTOwnerArgs, _ := nftABI.Pack("", common.Address{}, cgtAddr)
@@ -233,16 +257,26 @@ func TestContracts_FullLifecycleAndCascadingSettlementInEVM(t *testing.T) {
 	badNFTCampaignArgs, _ := nftABI.Pack("", org, common.Address{})
 	h.expectCreateRevert(org, append(append([]byte(nil), nftBin...), badNFTCampaignArgs...), "ZeroAddress()")
 
-	badZeroToken, _ := codec.PackDeployCampaign(common.Address{}, endTime, beneficiary)
+	badZeroToken, _ := codec.PackDeployCampaign(common.Address{}, lifecycleEndTime, beneficiary)
 	h.expectCreateRevert(org, badZeroToken, "ZeroAddress()")
 
-	badZeroBeneficiary, _ := codec.PackDeployCampaign(cgtAddr, endTime, common.Address{})
+	badZeroBeneficiary, _ := codec.PackDeployCampaign(cgtAddr, lifecycleEndTime, common.Address{})
 	h.expectCreateRevert(org, badZeroBeneficiary, "ZeroAddress()")
 
-	badPastEndTime, _ := codec.PackDeployCampaign(cgtAddr, startTime, beneficiary)
+	badPastEndTime, _ := codec.PackDeployCampaign(cgtAddr, lifecycleStartTime, beneficiary)
 	h.expectCreateRevert(org, badPastEndTime, "InvalidEndTime()")
 
-	campaignDeployData, err := codec.PackDeployCampaign(cgtAddr, endTime, beneficiary)
+	// A valid deployment and its getters are exercised by deployCampaign.
+	deployCampaign(t, h, cgtAddr)
+}
+
+// deployCampaign deploys a Campaign for the lifecycle fixtures and verifies its
+// getters plus CampaignImpactNFT ownership.
+func deployCampaign(t *testing.T, h *evmHarness, cgtAddr common.Address) (common.Address, common.Address) {
+	t.Helper()
+	codec := contracts.NewCodec()
+
+	campaignDeployData, err := codec.PackDeployCampaign(cgtAddr, lifecycleEndTime, beneficiary)
 	if err != nil {
 		t.Fatalf("PackDeployCampaign: %v", err)
 	}
@@ -286,8 +320,8 @@ func TestContracts_FullLifecycleAndCascadingSettlementInEVM(t *testing.T) {
 	endTimeGetter, _ := campaignABI.Pack("endTime")
 	endTimeOut, _ := h.mustCall(stranger, campaignAddr, endTimeGetter)
 	endTimeVals, _ := campaignABI.Unpack("endTime", endTimeOut)
-	if endTimeVals[0].(uint64) != endTime {
-		t.Fatalf("expected Campaign.endTime() == %d, got %v", endTime, endTimeVals[0])
+	if endTimeVals[0].(uint64) != lifecycleEndTime {
+		t.Fatalf("expected Campaign.endTime() == %d, got %v", lifecycleEndTime, endTimeVals[0])
 	}
 
 	beneficiaryGetter, _ := campaignABI.Pack("beneficiary")
@@ -297,7 +331,14 @@ func TestContracts_FullLifecycleAndCascadingSettlementInEVM(t *testing.T) {
 		t.Fatalf("expected Campaign.beneficiary() == %s, got %v", beneficiary.Hex(), beneficiaryVals[0])
 	}
 
-	// 3. Test registerMatchingDonor & donate validations, balances, and log decoding.
+	return campaignAddr, nftAddr
+}
+
+func TestCampaign_MatchingAndSettlement(t *testing.T) {
+	h, cgtAddr := setupCGT(t)
+	campaignAddr, nftAddr := deployCampaign(t, h, cgtAddr)
+	codec := contracts.NewCodec()
+
 	zeroMatchCall, _ := codec.PackRegisterMatchingDonor(big.NewInt(0))
 	h.expectRevert(matcherA, campaignAddr, zeroMatchCall, "ZeroAmount()")
 
@@ -306,7 +347,7 @@ func TestContracts_FullLifecycleAndCascadingSettlementInEVM(t *testing.T) {
 	h.expectRevert(matcherA, campaignAddr, match100Call, "ERC20InsufficientAllowance")
 
 	// Approve + register matcherA (100 CGT, will be partially matched: 80 matched, 20 refunded).
-	approveCGT(matcherA, campaignAddr, 100)
+	approveCGT(t, h, cgtAddr, matcherA, campaignAddr, 100)
 	allowanceCall, _ := contracts.PackAllowanceERC20(matcherA, campaignAddr)
 	allowanceOut, _ := h.mustCall(stranger, cgtAddr, allowanceCall)
 	allowanceVal, err := contracts.UnpackAllowanceERC20(allowanceOut)
@@ -340,15 +381,15 @@ func TestContracts_FullLifecycleAndCascadingSettlementInEVM(t *testing.T) {
 	}
 
 	// Duplicate registration by matcherA reverts with MatchingDonorAlreadyRegistered.
-	approveCGT(matcherA, campaignAddr, 50)
+	approveCGT(t, h, cgtAddr, matcherA, campaignAddr, 50)
 	match50Call, _ := codec.PackRegisterMatchingDonor(big.NewInt(50))
 	h.expectRevert(matcherA, campaignAddr, match50Call, "MatchingDonorAlreadyRegistered()")
 
 	// Approve + register matcherB (50 CGT, will be fully matched: 50 matched, 0 refunded).
-	approveCGT(matcherB, campaignAddr, 50)
+	approveCGT(t, h, cgtAddr, matcherB, campaignAddr, 50)
 	h.mustCall(matcherB, campaignAddr, match50Call)
 
-	if got := balanceOfCGT(campaignAddr); got != 150 {
+	if got := balanceOfCGT(t, h, cgtAddr, campaignAddr); got != 150 {
 		t.Fatalf("expected Campaign escrow balance 150, got %d", got)
 	}
 
@@ -359,7 +400,7 @@ func TestContracts_FullLifecycleAndCascadingSettlementInEVM(t *testing.T) {
 	donate60Call, _ := codec.PackDonate(big.NewInt(60))
 	h.expectRevert(donor1, campaignAddr, donate60Call, "ERC20InsufficientAllowance")
 
-	approveCGT(donor1, campaignAddr, 60)
+	approveCGT(t, h, cgtAddr, donor1, campaignAddr, 60)
 	_, donate1Logs := h.mustCall(donor1, campaignAddr, donate60Call)
 	var foundDonate1 bool
 	for _, l := range donate1Logs {
@@ -378,15 +419,15 @@ func TestContracts_FullLifecycleAndCascadingSettlementInEVM(t *testing.T) {
 		t.Fatal("expected Donation log from Campaign")
 	}
 
-	approveCGT(donor2, campaignAddr, 20)
+	approveCGT(t, h, cgtAddr, donor2, campaignAddr, 20)
 	donate20Call, _ := codec.PackDonate(big.NewInt(20))
 	h.mustCall(donor2, campaignAddr, donate20Call)
 
 	// Donations move directly to beneficiary, leaving escrow at 150.
-	if got := balanceOfCGT(beneficiary); got != 80 {
+	if got := balanceOfCGT(t, h, cgtAddr, beneficiary); got != 80 {
 		t.Fatalf("expected beneficiary balance 80 before settlement, got %d", got)
 	}
-	if got := balanceOfCGT(campaignAddr); got != 150 {
+	if got := balanceOfCGT(t, h, cgtAddr, campaignAddr); got != 150 {
 		t.Fatalf("expected Campaign escrow balance 150 before settlement, got %d", got)
 	}
 	totalDonatedCall, _ := contracts.PackTotalDonated()
@@ -397,7 +438,7 @@ func TestContracts_FullLifecycleAndCascadingSettlementInEVM(t *testing.T) {
 	}
 
 	// 4. Pre-endTime restrictions: endCampaign, settleMatchingDonation, and ImpactNFT.mint must revert.
-	h.currentTime = endTime - 1
+	h.currentTime = lifecycleEndTime - 1
 	endCall, _ := codec.PackEndCampaign()
 	h.expectRevert(stranger, campaignAddr, endCall, "CampaignNotYetEnded()")
 
@@ -408,10 +449,10 @@ func TestContracts_FullLifecycleAndCascadingSettlementInEVM(t *testing.T) {
 	h.expectRevert(org, nftAddr, mintD1ACall, "CampaignNotEnded()")
 
 	// 5. Advance timestamp past endTime; verify post-endTime donation/matching rejections and third-party settlements.
-	h.currentTime = endTime
+	h.currentTime = lifecycleEndTime
 	h.blockNumber = 10
 
-	approveCGT(donor1, campaignAddr, 10)
+	approveCGT(t, h, cgtAddr, donor1, campaignAddr, 10)
 	donate10Call, _ := codec.PackDonate(big.NewInt(10))
 	h.expectRevert(donor1, campaignAddr, donate10Call, "CampaignAlreadyEnded()")
 	h.expectRevert(stranger, campaignAddr, match50Call, "CampaignAlreadyEnded()")
@@ -488,20 +529,64 @@ func TestContracts_FullLifecycleAndCascadingSettlementInEVM(t *testing.T) {
 	// matcherA = 500 - 100 + 20 = 420
 	// matcherB = 500 - 50 + 0 = 450
 	// campaign escrow = 0
-	if got := balanceOfCGT(beneficiary); got != 210 {
+	if got := balanceOfCGT(t, h, cgtAddr, beneficiary); got != 210 {
 		t.Fatalf("expected beneficiary balance 210, got %d", got)
 	}
-	if got := balanceOfCGT(matcherA); got != 420 {
+	if got := balanceOfCGT(t, h, cgtAddr, matcherA); got != 420 {
 		t.Fatalf("expected matcherA balance 420, got %d", got)
 	}
-	if got := balanceOfCGT(matcherB); got != 450 {
+	if got := balanceOfCGT(t, h, cgtAddr, matcherB); got != 450 {
 		t.Fatalf("expected matcherB balance 450, got %d", got)
 	}
-	if got := balanceOfCGT(campaignAddr); got != 0 {
+	if got := balanceOfCGT(t, h, cgtAddr, campaignAddr); got != 0 {
 		t.Fatalf("expected Campaign escrow balance 0 after all settlements, got %d", got)
 	}
+}
 
-	// 6. Test CampaignImpactNFT post-end minting, duplicate prevention, owner transfer, burn, and re-mint.
+// setupSettledCampaign builds the lifecycle fixtures up to a fully settled
+// campaign: matcherA is partially matched (80/20) and matcherB fully matched.
+func setupSettledCampaign(t *testing.T) (*evmHarness, common.Address, common.Address) {
+	t.Helper()
+	codec := contracts.NewCodec()
+
+	h, cgtAddr := setupCGT(t)
+	campaignAddr, nftAddr := deployCampaign(t, h, cgtAddr)
+
+	match100Call, _ := codec.PackRegisterMatchingDonor(big.NewInt(100))
+	approveCGT(t, h, cgtAddr, matcherA, campaignAddr, 100)
+	h.mustCall(matcherA, campaignAddr, match100Call)
+
+	match50Call, _ := codec.PackRegisterMatchingDonor(big.NewInt(50))
+	approveCGT(t, h, cgtAddr, matcherB, campaignAddr, 50)
+	h.mustCall(matcherB, campaignAddr, match50Call)
+
+	donate60Call, _ := codec.PackDonate(big.NewInt(60))
+	approveCGT(t, h, cgtAddr, donor1, campaignAddr, 60)
+	h.mustCall(donor1, campaignAddr, donate60Call)
+
+	donate20Call, _ := codec.PackDonate(big.NewInt(20))
+	approveCGT(t, h, cgtAddr, donor2, campaignAddr, 20)
+	h.mustCall(donor2, campaignAddr, donate20Call)
+
+	h.currentTime = lifecycleEndTime
+	h.blockNumber = 10
+
+	settleACall, _ := codec.PackSettleMatchingDonation(matcherA)
+	h.mustCall(stranger, campaignAddr, settleACall)
+	settleBCall, _ := codec.PackSettleMatchingDonation(matcherB)
+	h.mustCall(stranger, campaignAddr, settleBCall)
+
+	return h, campaignAddr, nftAddr
+}
+
+func TestNFT_MintBurnTransferAndRemint(t *testing.T) {
+	codec := contracts.NewCodec()
+	h, _, nftAddr := setupSettledCampaign(t)
+
+	nftABI := contracts.CampaignImpactNFTABI()
+	mintD1ACall, _ := codec.PackMintImpactNFT(donor1, matcherA, big.NewInt(60))
+
+	// Minting is restricted to the owning organization.
 	h.expectRevert(stranger, nftAddr, mintD1ACall, "OwnableUnauthorizedAccount("+stranger.Hex()+")")
 
 	badMintZeroDonor, _ := codec.PackMintImpactNFT(common.Address{}, matcherA, big.NewInt(60))
