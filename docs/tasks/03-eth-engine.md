@@ -32,7 +32,7 @@ Implement explicit raw JSON-RPC chain interactions (`RPCCaller`), Organization k
     - Returns receipt (including `ContractAddress` on deploys, `BlockNumber`, `Logs`).
     - If `receipt.Status == 0`, replays the call via `eth_call` at `receipt.BlockNumber` (or inspects revert reason) and decodes revert data into `domain.ErrExecutionReverted`.
 
-- [ ] **Task 3.3 — ERC-20 Allowance & Unsigned Transaction Sequence Builder**
+- [x] **Task 3.3 — ERC-20 Allowance & Unsigned Transaction Sequence Builder**
   - Implement minimal standard ERC-20 ABI helpers inside `internal/eth` for `allowance(address,address)` and `approve(address,uint256)` so `internal/eth` has zero compile-time dependency on Stream 1 (`internal/contracts`).
   - Implement `BuildTokenCallTxs(ctx, params)` (given `From`, `TokenAddress`, `SpenderAndTarget`, `Amount`, `CallData`, `CallDescription`):
     - Verifies `TokenAddress` and `SpenderAndTarget` have deployed bytecode (`EnsureContractDeployed`).
