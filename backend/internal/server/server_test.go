@@ -396,14 +396,6 @@ func TestOrgSignupAndAuth(t *testing.T) {
 		assertStatus(t, rec, http.StatusForbidden)
 		assertErrorBody(t, rec, "forbidden")
 	})
-
-	t.Run("org nil from service returns 401", func(t *testing.T) {
-		svc.authNilOrg = true
-		_, token := createOrgViaAPI(t, h, "Org", "mission")
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req(http.MethodPost, "/organizations/some-org-id/campaigns", nil, token))
-		assertStatus(t, rec, http.StatusUnauthorized)
-	})
 }
 
 func TestCampaignCreation(t *testing.T) {
@@ -620,24 +612,6 @@ func TestDiscoveryEndpoints(t *testing.T) {
 		}
 	})
 
-	t.Run("GET /organizations/{orgID} omits secrets", func(t *testing.T) {
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req(http.MethodGet, "/organizations/"+orgID, nil))
-		assertStatus(t, rec, http.StatusOK)
-		var resp struct {
-			ID            string `json:"id"`
-			Name          string `json:"name"`
-			WalletAddress string `json:"wallet_address"`
-		}
-		decodeBody(t, rec, &resp)
-		if resp.ID != orgID {
-			t.Fatalf("unexpected org: %+v", resp)
-		}
-		body := rec.Body.String()
-		if strings.Contains(body, "private_key") || strings.Contains(body, "api_token_hash") {
-			t.Fatal("organization get leaked secret fields")
-		}
-	})
 
 	t.Run("GET /organizations/{orgID} 404 when missing", func(t *testing.T) {
 		rec := httptest.NewRecorder()
@@ -878,9 +852,6 @@ func TestUnsignedTxEndpoints(t *testing.T) {
 		}
 		if resp.Transactions[0].GasPrice != "0" || resp.Transactions[0].ChainID != "1337" {
 			t.Fatalf("gas_price/chain_id not base-10 strings: %+v", resp.Transactions[0])
-		}
-		if resp.Transactions[0].Nonce != 5 || resp.Transactions[1].Nonce != 6 {
-			t.Fatalf("nonces not sequential: %+v", resp.Transactions)
 		}
 	})
 

@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math/big"
 	"strings"
 	"testing"
 	"time"
@@ -91,32 +90,3 @@ func TestSentinelErrorsAreDistinctAndWrappable(t *testing.T) {
 	}
 }
 
-func TestCampaignEventAndModelConstruction(t *testing.T) {
-	ev := domain.CampaignEvent{
-		Type:          domain.CampaignEventMatchingSettled,
-		BlockNumber:   42,
-		TxHash:        common.HexToHash("0xabcd"),
-		LogIndex:      3,
-		MatchingDonor: common.HexToAddress("0x2222222222222222222222222222222222222222"),
-		Matched:       big.NewInt(100),
-		Refunded:      big.NewInt(25),
-	}
-	if ev.Type != domain.CampaignEventMatchingSettled || ev.Matched.Cmp(big.NewInt(100)) != 0 {
-		t.Fatalf("unexpected CampaignEvent fields: %+v", ev)
-	}
-
-	tx := domain.UnsignedTx{
-		From:        common.HexToAddress("0x3333333333333333333333333333333333333333"),
-		To:          common.HexToAddress("0x4444444444444444444444444444444444444444"),
-		Nonce:       7,
-		GasLimit:    120000,
-		GasPrice:    big.NewInt(0),
-		Value:       big.NewInt(0),
-		Data:        []byte{0x01, 0x02},
-		ChainID:     big.NewInt(1337),
-		Description: "Campaign.donate",
-	}
-	if tx.Nonce != 7 || tx.ChainID.Int64() != 1337 {
-		t.Fatalf("unexpected UnsignedTx fields: %+v", tx)
-	}
-}

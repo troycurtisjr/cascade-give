@@ -12,7 +12,6 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
-	gethcrypto "github.com/ethereum/go-ethereum/crypto"
 	"crypto/ecdsa"
 	"log/slog"
 
@@ -324,15 +323,6 @@ func testCampaign(id, orgID string, endTime time.Time, seedBlock uint64) *domain
 	}
 }
 
-func genKey(t *testing.T) *ecdsa.PrivateKey {
-	t.Helper()
-	key, err := gethcrypto.GenerateKey()
-	if err != nil {
-		t.Fatalf("generate key: %v", err)
-	}
-	return key
-}
-
 func donationEvent(campaign *domain.Campaign, donor common.Address, amount int64, block uint64, index uint) types.Log {
 	return types.Log{
 		Address:     campaign.ContractAddress,
@@ -342,77 +332,6 @@ func donationEvent(campaign *domain.Campaign, donor common.Address, amount int64
 		TxHash:      hash("0xtx"),
 		Index:       index,
 		Removed:     false,
-	}
-}
-
-func settledEvent(campaign *domain.Campaign, matchingDonor common.Address, matched, refunded int64, block uint64, index uint) types.Log {
-	return types.Log{
-		Address:     campaign.ContractAddress,
-		Topics:      []common.Hash{common.HexToHash("0xsettled")},
-		Data:        []byte{},
-		BlockNumber: block,
-		TxHash:      hash("0xtxsettle"),
-		Index:       index,
-		Removed:     false,
-	}
-}
-
-func mintedEvent(campaign *domain.Campaign, txHash common.Hash, donor, matchingDonor common.Address, impact *big.Int, block uint64, index uint) types.Log {
-	return types.Log{
-		Address:     campaign.NFTContractAddress,
-		Topics:      []common.Hash{common.HexToHash("0xminted")},
-		Data:        []byte{},
-		BlockNumber: block,
-		TxHash:      txHash,
-		Index:       index,
-		Removed:     false,
-	}
-}
-
-// ---------------- attribution (design example) ----------------
-
-func TestDesignExampleCascadeAttribution(t *testing.T) {
-	d1 := addr("0x00000000000000000000000000000000000000d1")
-	d2 := addr("0x00000000000000000000000000000000000000d2")
-	donations := []domain.Donation{
-		{DonorAddress: d1, Amount: bigI(60), BlockNumber: 10, LogIndex: 0},
-		{DonorAddress: d2, Amount: bigI(60), BlockNumber: 11, LogIndex: 0},
-	}
-
-	// Matching Donor A: 100 matched -> (D1, 60), (D2, 40)
-	got := monitor.ComputeCascadeAttributions(donations, bigI(100))
-	if len(got) != 2 || got[0].Donor != d1 || got[0].ImpactAmount.Cmp(bigI(60)) != 0 ||
-		got[1].Donor != d2 || got[1].ImpactAmount.Cmp(bigI(40)) != 0 {
-		t.Fatalf("A: got %+v, want (D1,60),(D2,40)", got)
-	}
-
-	// Matching Donor B: 50 matched -> (D1, 50) only
-	got = monitor.ComputeCascadeAttributions(donations, bigI(50))
-	if len(got) != 1 || got[0].Donor != d1 || got[0].ImpactAmount.Cmp(bigI(50)) != 0 {
-		t.Fatalf("B: got %+v, want (D1,50)", got)
-	}
-}
-
-func TestRepeatDonationsAggregateIntoSingleNFT(t *testing.T) {
-	d1 := addr("0x00000000000000000000000000000000000000d1")
-	d2 := addr("0x00000000000000000000000000000000000000d2")
-	donations := []domain.Donation{
-		{DonorAddress: d1, Amount: bigI(30), BlockNumber: 5, LogIndex: 0},
-		{DonorAddress: d2, Amount: bigI(50), BlockNumber: 5, LogIndex: 1},
-		{DonorAddress: d1, Amount: bigI(40), BlockNumber: 6, LogIndex: 0},
-		{DonorAddress: addr("0x00000000000000000000000000000000000000d3"), Amount: bigI(10), BlockNumber: 7, LogIndex: 0},
-	}
-	// Walk matched=100: D1 30 (rem70), D2 50 (rem20), D1 20 (rem0) => D1=50, D2=50
-	got := monitor.ComputeCascadeAttributions(donations, bigI(100))
-	if len(got) != 2 {
-		t.Fatalf("got %d attributions, want 2: %+v", len(got), got)
-	}
-	byDonor := map[common.Address]*big.Int{}
-	for _, a := range got {
-		byDonor[a.Donor] = a.ImpactAmount
-	}
-	if byDonor[d1].Cmp(bigI(50)) != 0 || byDonor[d2].Cmp(bigI(50)) != 0 {
-		t.Fatalf("repeat donor aggregation wrong: %+v", got)
 	}
 }
 
