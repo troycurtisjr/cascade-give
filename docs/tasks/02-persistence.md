@@ -29,7 +29,7 @@ Implement the Postgres schema, embedded migration runner, and `pgx/v5` repositor
     - `CreateCampaign`, `GetCampaign`, `ListCampaigns` (filtering by `OrgID`, `Status`, and case-insensitive `Query` across campaign/org name & description).
     - `ListActiveOrScanPendingCampaigns` (for the chain monitor), `UpdateCampaignScanCursor`, and `MarkCampaignEnded`.
 
-- [ ] **Task 2.3 — Idempotent Chain Event & Impact NFT Methods**
+- [x] **Task 2.3 — Idempotent Chain Event & Impact NFT Methods**
   - Implement idempotent event ingestion so re-scanning blocks after a crash/restart never creates duplicates:
     - `RecordDonation` (`ON CONFLICT (tx_hash, log_index) DO NOTHING`)
     - `RecordNewMatchingDonor` (`ON CONFLICT (campaign_id, donor_address) DO NOTHING`)
@@ -39,13 +39,13 @@ Implement the Postgres schema, embedded migration runner, and `pgx/v5` repositor
     - `ListMatchingDonorsByCampaign` and `ListUnsettledMatchingDonors`
     - `RecordImpactNFT` (`ON CONFLICT (campaign_id, token_id) DO NOTHING`), `ListImpactNFTsByCampaign`, and `MarkImpactNFTBurned`
 
-- [ ] **Task 2.4 — Donor Cascading Impact Rollup Query**
+- [x] **Task 2.4 — Donor Cascading Impact Rollup Query**
   - Implement `ListDonorImpactSummaries(ctx, campaignID)`:
     - Aggregates total donated per `donor_address` from `donations` (ordered by first donation block/log index).
     - Joins aggregated non-burned `impact_amount` per `donor_address` from `impact_nfts`.
     - Computes `overall_impact = total_donated + COALESCE(total_matched_unlocked, 0)` directly using exact `NUMERIC(78, 0)` arithmetic and returns `[]domain.DonorImpactSummary`.
 
-- [ ] **Task 2.5 — Persistence Test Suite (`db_test`)**
+- [x] **Task 2.5 — Persistence Test Suite (`db_test`)**
   - Write unit tests for `*big.Int` numeric serialization/parsing and integration tests gated on `TEST_DATABASE_URL` (using isolated per-test schemas or truncated tables so tests run cleanly against any Postgres instance):
     - Verify org creation & token hash lookup.
     - Verify campaign filtering, scan cursor progression, and `uint256` max-precision values (`> 10^18` base units).
