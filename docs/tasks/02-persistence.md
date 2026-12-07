@@ -13,7 +13,7 @@ Implement the Postgres schema, embedded migration runner, and `pgx/v5` repositor
 
 ## Tasks
 
-- [ ] **Task 2.1 — Embedded SQL Schema & Migration Runner**
+- [x] **Task 2.1 — Embedded SQL Schema & Migration Runner**
   - Create `backend/internal/db/migrations/001_init.sql` (embedded via `//go:embed`) and an idempotent `Migrate(ctx, pool)` helper:
     - `organizations`: `id UUID PRIMARY KEY`, `name TEXT NOT NULL`, `mission TEXT NOT NULL`, `wallet_address TEXT NOT NULL UNIQUE`, `private_key_hex TEXT NOT NULL`, `api_token_hash TEXT NOT NULL UNIQUE`, `created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`
     - `campaigns`: `id UUID PRIMARY KEY`, `org_id UUID NOT NULL REFERENCES organizations(id)`, `name TEXT NOT NULL`, `description TEXT NOT NULL`, `token_address TEXT NOT NULL`, `beneficiary_address TEXT NOT NULL`, `contract_address TEXT NOT NULL UNIQUE`, `nft_contract_address TEXT NOT NULL UNIQUE`, `end_time TIMESTAMPTZ NOT NULL`, `status TEXT NOT NULL`, `seed_block BIGINT NOT NULL`, `last_scanned_block BIGINT NOT NULL`, `created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`
@@ -23,13 +23,13 @@ Implement the Postgres schema, embedded migration runner, and `pgx/v5` repositor
     - Add indexes on `campaigns(org_id)`, `campaigns(status)`, `donations(campaign_id, block_number, log_index)`, and `impact_nfts(campaign_id, donor_address)`.
   - Implement `*big.Int` ↔ `NUMERIC(78, 0)` text conversion helpers and canonical checksum/lowercase address normalization.
 
-- [ ] **Task 2.2 — Organization & Campaign Repository Methods**
+- [x] **Task 2.2 — Organization & Campaign Repository Methods**
   - Implement `Store` methods on `*PostgresStore` (`pgxpool.Pool`):
     - `CreateOrganization`, `GetOrganization`, `ListOrganizations` (with optional search query on `name`/`mission`), and `GetOrganizationByTokenHash` (mapping missing rows to `domain.ErrNotFound` / auth lookup).
     - `CreateCampaign`, `GetCampaign`, `ListCampaigns` (filtering by `OrgID`, `Status`, and case-insensitive `Query` across campaign/org name & description).
     - `ListActiveOrScanPendingCampaigns` (for the chain monitor), `UpdateCampaignScanCursor`, and `MarkCampaignEnded`.
 
-- [ ] **Task 2.3 — Idempotent Chain Event & Impact NFT Methods**
+- [x] **Task 2.3 — Idempotent Chain Event & Impact NFT Methods**
   - Implement idempotent event ingestion so re-scanning blocks after a crash/restart never creates duplicates:
     - `RecordDonation` (`ON CONFLICT (tx_hash, log_index) DO NOTHING`)
     - `RecordNewMatchingDonor` (`ON CONFLICT (campaign_id, donor_address) DO NOTHING`)
@@ -39,13 +39,13 @@ Implement the Postgres schema, embedded migration runner, and `pgx/v5` repositor
     - `ListMatchingDonorsByCampaign` and `ListUnsettledMatchingDonors`
     - `RecordImpactNFT` (`ON CONFLICT (campaign_id, token_id) DO NOTHING`), `ListImpactNFTsByCampaign`, and `MarkImpactNFTBurned`
 
-- [ ] **Task 2.4 — Donor Cascading Impact Rollup Query**
+- [x] **Task 2.4 — Donor Cascading Impact Rollup Query**
   - Implement `ListDonorImpactSummaries(ctx, campaignID)`:
     - Aggregates total donated per `donor_address` from `donations` (ordered by first donation block/log index).
     - Joins aggregated non-burned `impact_amount` per `donor_address` from `impact_nfts`.
     - Computes `overall_impact = total_donated + COALESCE(total_matched_unlocked, 0)` directly using exact `NUMERIC(78, 0)` arithmetic and returns `[]domain.DonorImpactSummary`.
 
-- [ ] **Task 2.5 — Persistence Test Suite (`db_test`)**
+- [x] **Task 2.5 — Persistence Test Suite (`db_test`)**
   - Write unit tests for `*big.Int` numeric serialization/parsing and integration tests gated on `TEST_DATABASE_URL` (using isolated per-test schemas or truncated tables so tests run cleanly against any Postgres instance):
     - Verify org creation & token hash lookup.
     - Verify campaign filtering, scan cursor progression, and `uint256` max-precision values (`> 10^18` base units).
