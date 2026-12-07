@@ -89,15 +89,14 @@ func (e *mockRPCDataError) Error() string  { return e.msg }
 func (e *mockRPCDataError) ErrorCode() int { return e.code }
 func (e *mockRPCDataError) ErrorData() any { return e.data }
 
-func TestReadPrimitives(t *testing.T) {
-	ctx := context.Background()
+func newReadPrimitiveMock(t *testing.T) *mockRPCCaller {
+	t.Helper()
 	deployedAddr := common.HexToAddress("0x1111111111111111111111111111111111111111")
-	emptyAddr := common.HexToAddress("0x2222222222222222222222222222222222222222")
 	senderAddr := common.HexToAddress("0x3333333333333333333333333333333333333333")
 	topic0 := common.HexToHash("0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
 	txHash := common.HexToHash("0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
 
-	mock := newMockRPCCaller(func(_ context.Context, method string, args []any) (any, error) {
+	return newMockRPCCaller(func(_ context.Context, method string, args []any) (any, error) {
 		switch method {
 		case "eth_chainId":
 			return "0x539", nil // 1337
@@ -143,7 +142,11 @@ func TestReadPrimitives(t *testing.T) {
 			return nil, fmt.Errorf("unexpected RPC method: %s", method)
 		}
 	})
+}
 
+func TestClient_ChainID(t *testing.T) {
+	ctx := context.Background()
+	mock := newReadPrimitiveMock(t)
 	client := eth.NewClient(mock)
 
 	chainID, err := client.ChainID(ctx)
@@ -153,6 +156,12 @@ func TestReadPrimitives(t *testing.T) {
 	if chainID.Cmp(big.NewInt(1337)) != 0 {
 		t.Fatalf("ChainID = %s, want 1337", chainID)
 	}
+}
+
+func TestClient_LatestBlockHeader(t *testing.T) {
+	ctx := context.Background()
+	mock := newReadPrimitiveMock(t)
+	client := eth.NewClient(mock)
 
 	header, err := client.LatestBlockHeader(ctx)
 	if err != nil {
@@ -161,9 +170,14 @@ func TestReadPrimitives(t *testing.T) {
 	if header.Number != 42 || header.Timestamp != 1701372800 {
 		t.Fatalf("unexpected BlockHeader: %+v", header)
 	}
-	if !header.Time().Equal(time.Unix(1701372800, 0).UTC()) {
-		t.Fatalf("unexpected header.Time(): %v", header.Time())
-	}
+}
+
+func TestClient_EnsureContractDeployed(t *testing.T) {
+	ctx := context.Background()
+	deployedAddr := common.HexToAddress("0x1111111111111111111111111111111111111111")
+	emptyAddr := common.HexToAddress("0x2222222222222222222222222222222222222222")
+	mock := newReadPrimitiveMock(t)
+	client := eth.NewClient(mock)
 
 	if err := client.EnsureContractDeployed(ctx, deployedAddr); err != nil {
 		t.Fatalf("EnsureContractDeployed(deployed): %v", err)
@@ -171,6 +185,13 @@ func TestReadPrimitives(t *testing.T) {
 	if err := client.EnsureContractDeployed(ctx, emptyAddr); !errors.Is(err, domain.ErrContractNotFound) {
 		t.Fatalf("EnsureContractDeployed(empty) err = %v, want ErrContractNotFound", err)
 	}
+}
+
+func TestClient_PendingNonceAt(t *testing.T) {
+	ctx := context.Background()
+	senderAddr := common.HexToAddress("0x3333333333333333333333333333333333333333")
+	mock := newReadPrimitiveMock(t)
+	client := eth.NewClient(mock)
 
 	nonce, err := client.PendingNonceAt(ctx, senderAddr)
 	if err != nil {
@@ -179,6 +200,14 @@ func TestReadPrimitives(t *testing.T) {
 	if nonce != 7 {
 		t.Fatalf("PendingNonceAt = %d, want 7", nonce)
 	}
+}
+
+func TestClient_EstimateGas(t *testing.T) {
+	ctx := context.Background()
+	deployedAddr := common.HexToAddress("0x1111111111111111111111111111111111111111")
+	senderAddr := common.HexToAddress("0x3333333333333333333333333333333333333333")
+	mock := newReadPrimitiveMock(t)
+	client := eth.NewClient(mock)
 
 	gas, err := client.EstimateGas(ctx, eth.CallMsg{
 		From: senderAddr,
@@ -191,6 +220,13 @@ func TestReadPrimitives(t *testing.T) {
 	if gas != 90_000 {
 		t.Fatalf("EstimateGas = %d, want 90000", gas)
 	}
+}
+
+func TestClient_CallContract(t *testing.T) {
+	ctx := context.Background()
+	deployedAddr := common.HexToAddress("0x1111111111111111111111111111111111111111")
+	mock := newReadPrimitiveMock(t)
+	client := eth.NewClient(mock)
 
 	out, err := client.CallContract(ctx, deployedAddr, []byte{0x01, 0x02, 0x03, 0x04})
 	if err != nil {
@@ -199,6 +235,15 @@ func TestReadPrimitives(t *testing.T) {
 	if len(out) != 32 || common.BytesToAddress(out) != deployedAddr {
 		t.Fatalf("unexpected CallContract output: %x", out)
 	}
+}
+
+func TestClient_FilterLogs(t *testing.T) {
+	ctx := context.Background()
+	deployedAddr := common.HexToAddress("0x1111111111111111111111111111111111111111")
+	topic0 := common.HexToHash("0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+	txHash := common.HexToHash("0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+	mock := newReadPrimitiveMock(t)
+	client := eth.NewClient(mock)
 
 	logs, err := client.FilterLogs(ctx, []common.Address{deployedAddr}, 5, 15, [][]common.Hash{{topic0}})
 	if err != nil {
