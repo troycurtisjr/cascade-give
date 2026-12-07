@@ -29,7 +29,7 @@ Implement the `chi/v5` HTTP router, Organization bearer-token authentication mid
     - `504` context deadline/cancellation, `502` upstream RPC/DB failures, `503` nil service
   - Implement Organization auth middleware extracting `Authorization: Bearer <token>`, resolving the Organization via `svc`, and verifying `{orgID}` path ownership.
 
-- [ ] **Task 5.2 — Organization Endpoints**
+- [x] **Task 5.2 — Organization Endpoints**
   - `POST /organizations` *(public signup)*:
     - Request: `{ "name": "...", "mission": "..." }`
     - Response (`201`): `{ "id", "name", "mission", "wallet_address", "api_token", "created_at" }` (returning the plaintext `api_token` once on creation).
@@ -41,7 +41,7 @@ Implement the `chi/v5` HTTP router, Organization bearer-token authentication mid
   - `POST /organizations/{orgID}/campaigns/{campaignID}/nfts/{tokenID}/burn` *(requires `{orgID}` bearer token)*:
     - Burns the specified Impact NFT on-chain and updates its DB record, returning the updated NFT record (`200`).
 
-- [ ] **Task 5.3 — Public Discovery Endpoints**
+- [x] **Task 5.3 — Public Discovery Endpoints**
   - `GET /organizations` (supports `?q=` search filter on name/mission) and `GET /organizations/{orgID}` (omitting secrets).
   - `GET /campaigns` (supports `?q=`, `?status=`, `?org_id=` filters) and `GET /campaigns/{campaignID}`.
   - `GET /campaigns/{campaignID}/matching-donors`:
@@ -51,7 +51,7 @@ Implement the `chi/v5` HTTP router, Organization bearer-token authentication mid
   - `GET /campaigns/{campaignID}/nfts`:
     - Returns minted Impact NFTs recorded for the campaign (`token_id`, `donor_address`, `matching_donor_address`, `impact_amount`, `tx_hash`, `burned`).
 
-- [ ] **Task 5.4 — Donor & Matching Donor Unsigned Transaction Endpoints**
+- [x] **Task 5.4 — Donor & Matching Donor Unsigned Transaction Endpoints**
   - `POST /campaigns/{campaignID}/matching-tx`:
     - Request: `{ "from": "0x...", "amount": "1000..." }`
     - Response (`200`): `{ "transactions": [ { "from", "to", "nonce", "gas_limit", "gas_price", "value", "data", "chain_id", "description" }, ... ] }`
@@ -59,7 +59,7 @@ Implement the `chi/v5` HTTP router, Organization bearer-token authentication mid
     - Request: `{ "from": "0x...", "amount": "600..." }`
     - Response (`200`): `{ "transactions": [ ... ] }`
 
-- [ ] **Task 5.5 — `httptest` Test Suite (`server_test`)**
+- [x] **Task 5.5 — `httptest` Test Suite (`server_test`)**
   - Write black-box tests in `backend/internal/server/server_test.go` with a mock `domain.Service`:
     - Test Org signup, bearer-token authentication (`401` missing/bad token, `403` wrong org ID), campaign creation validation (requiring all 5 fields), and NFT burn route.
     - Test discovery filters and base-10 string serialization of large `uint256` values (including `overall_impact`).
