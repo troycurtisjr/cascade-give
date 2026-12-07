@@ -16,6 +16,7 @@ type Server struct {
 }
 
 // NewHandler constructs an http.Handler serving the Cascade Give HTTP API.
+// A nil (or typed-nil) svc yields 503 responses on every service-backed route.
 func NewHandler(svc domain.Service) http.Handler {
 	if isNilService(svc) {
 		svc = nil
@@ -37,6 +38,35 @@ func (s *Server) routes() {
 	})
 
 	s.router.Get("/healthz", s.handleHealthz)
+
+	s.router.Route("/organizations", func(r chi.Router) {
+		r.Post("/", s.handleCreateOrganization)
+		r.Get("/", s.handleListOrganizations)
+
+		r.Route("/{orgID}", func(r chi.Router) {
+			r.Get("/", s.handleGetOrganization)
+			r.Get("/campaigns", s.handleListOrganizationCampaigns)
+
+			// Organization write routes require a bearer token owned by {orgID}.
+			r.Group(func(r chi.Router) {
+				r.Use(s.requireOrgAuth)
+				r.Post("/campaigns", s.handleCreateCampaign)
+				r.Post("/campaigns/{campaignID}/nfts/{tokenID}/burn", s.handleBurnImpactNFT)
+			})
+		})
+	})
+
+	s.router.Route("/campaigns", func(r chi.Router) {
+		r.Get("/", s.handleListCampaigns)
+		r.Route("/{campaignID}", func(r chi.Router) {
+			r.Get("/", s.handleGetCampaign)
+			r.Get("/matching-donors", s.handleListCampaignMatchingDonors)
+			r.Get("/donors", s.handleGetCampaignDonors)
+			r.Get("/nfts", s.handleListCampaignImpactNFTs)
+			r.Post("/matching-tx", s.handleBuildMatchingTx)
+			r.Post("/donate-tx", s.handleBuildDonateTx)
+		})
+	})
 }
 
 type healthResponse struct {

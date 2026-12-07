@@ -14,6 +14,9 @@ type orgContextKey struct{}
 
 // requireOrgAuth authenticates an Organization via Authorization: Bearer <token>
 // and verifies that the authenticated organization owns the {orgID} path parameter.
+//
+// Missing/malformed/unknown tokens yield 401 (domain.ErrUnauthorized); a valid token
+// belonging to a different organization than {orgID} yields 403 (domain.ErrForbidden).
 func (s *Server) requireOrgAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !s.requireService(w) {
@@ -40,8 +43,8 @@ func (s *Server) requireOrgAuth(next http.Handler) http.Handler {
 			return
 		}
 
-		pathOrgID := chi.URLParam(r, "orgID")
-		if pathOrgID == "" || org.ID != pathOrgID {
+		pathOrgID := strings.TrimSpace(chi.URLParam(r, "orgID"))
+		if pathOrgID == "" || !strings.EqualFold(org.ID, pathOrgID) {
 			writeError(w, domain.ErrForbidden)
 			return
 		}
@@ -49,6 +52,12 @@ func (s *Server) requireOrgAuth(next http.Handler) http.Handler {
 		ctx := context.WithValue(r.Context(), orgContextKey{}, org)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+// orgFromContext returns the authenticated Organization stored by requireOrgAuth.
+func orgFromContext(ctx context.Context) (*domain.Organization, bool) {
+	org, ok := ctx.Value(orgContextKey{}).(*domain.Organization)
+	return org, ok && org != nil
 }
 
 func extractBearerToken(header string) (string, bool) {
