@@ -44,7 +44,7 @@ Implement explicit raw JSON-RPC chain interactions (`RPCCaller`), Organization k
     - If `allowance >= Amount`:
       - Estimates gas for `CallData` (surfacing any revert immediately as `domain.ErrExecutionReverted`) and returns `[Tx1]` with `Nonce = N`.
 
-- [ ] **Task 3.4 — Mock-RPC Unit Test Suite (`eth_test`)**
+- [x] **Task 3.4 — Mock-RPC Unit Test Suite (`eth_test`)**
   - Write black-box tests in `backend/internal/eth/eth_test.go` using a mock `RPCCaller`:
     - RLP-decode raw hex payloads sent to `eth_sendRawTransaction` and recover the sender via `types.Sender(types.NewEIP155Signer(chainID), tx)` to verify EIP-155 signatures, `GasPrice == 0`, destination, and calldata.
     - Test concurrent sends from the same Organization private key and verify strictly sequential nonces and lock release prior to receipt polling.
