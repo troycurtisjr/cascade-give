@@ -584,12 +584,11 @@ func TestNFTPartialAndBurn(t *testing.T) {
 	})
 }
 
-func TestDiscoveryEndpoints(t *testing.T) {
+func TestOrgDiscoveryEndpoints(t *testing.T) {
 	svc := newMockService()
 	h := newHandler(t, svc)
 
-	orgID, token := createOrgViaAPI(t, h, "Clean Water Fund", "Safe drinking water access")
-	campaignID := createCampaignViaAPI(t, h, orgID, token)
+	createOrgViaAPI(t, h, "Clean Water Fund", "Safe drinking water access")
 
 	t.Run("GET /organizations lists orgs and supports ?q=", func(t *testing.T) {
 		rec := httptest.NewRecorder()
@@ -612,12 +611,19 @@ func TestDiscoveryEndpoints(t *testing.T) {
 		}
 	})
 
-
 	t.Run("GET /organizations/{orgID} 404 when missing", func(t *testing.T) {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req(http.MethodGet, "/organizations/"+uuid.NewString(), nil))
 		assertStatus(t, rec, http.StatusNotFound)
 	})
+}
+
+func TestCampaignDiscoveryEndpoints(t *testing.T) {
+	svc := newMockService()
+	h := newHandler(t, svc)
+
+	orgID, token := createOrgViaAPI(t, h, "Clean Water Fund", "Safe drinking water access")
+	campaignID := createCampaignViaAPI(t, h, orgID, token)
 
 	t.Run("GET /campaigns supports ?status= and ?org_id=", func(t *testing.T) {
 		rec := httptest.NewRecorder()
