@@ -24,3 +24,18 @@ description = "Build and run the cascade-give backend service"
 depends = ["build"]
 dir = "backend"
 run = "exec ./bin/cascade-give"
+
+# Convenience tasks for Stream 6B (CGT Setup & Simulation CLI).
+# These build the cgt-setup and cascade-sim binaries once Stream 6B merges
+# into main and the corresponding cmd/ directories exist.
+[tasks.setup]
+description = "Build the cgt-setup CLI (deploy CGT and fund Besu dev accounts)"
+depends = ["generate"]
+dir = "backend"
+run = "go build -o bin/cgt-setup ./cmd/cgt-setup"
+
+[tasks.sim]
+description = "Build the cascade-sim CLI (end-to-end cascade simulation)"
+depends = ["generate"]
+dir = "backend"
+run = "go build -o bin/cascade-sim ./cmd/cascade-sim"
