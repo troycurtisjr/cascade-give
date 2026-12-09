@@ -5,8 +5,9 @@ backend/cascade-give
 *.test
 *.out
 
-# Compiled Solidity artifacts
+# Compiled Solidity artifacts & generated OpenAPI code
 backend/internal/contracts/artifacts/
+backend/internal/server/*.gen.go
 
 # System skills & local git worktrees
 /skills/system/

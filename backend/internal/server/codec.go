@@ -9,7 +9,6 @@ import (
 	"io"
 	"math/big"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -21,10 +20,6 @@ const maxRequestBodyBytes = 64 << 10 // 64 KiB
 
 var errNilService = errors.New("service unavailable")
 
-type errorResponse struct {
-	Error string `json:"error"`
-}
-
 func writeJSON(w http.ResponseWriter, status int, payload any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
@@ -33,7 +28,7 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 
 func writeError(w http.ResponseWriter, err error) {
 	status, msg := mapError(err)
-	writeJSON(w, status, errorResponse{Error: msg})
+	writeJSON(w, status, ErrorResponse{Error: msg})
 }
 
 func mapError(err error) (int, string) {
@@ -63,7 +58,7 @@ func mapError(err error) (int, string) {
 // requires a top-level JSON object, and ensures no trailing tokens follow the object.
 func decodeStrictJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 	if r.Body == nil {
-		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "request body is required"})
+		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "request body is required"})
 		return false
 	}
 
@@ -73,14 +68,14 @@ func decodeStrictJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 	firstByte, err := peekFirstNonWhitespace(br)
 	if err != nil {
 		if errors.Is(err, io.EOF) {
-			writeJSON(w, http.StatusBadRequest, errorResponse{Error: "request body must not be empty"})
+			writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "request body must not be empty"})
 			return false
 		}
-		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "invalid JSON request body: " + err.Error()})
+		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "invalid JSON request body: " + err.Error()})
 		return false
 	}
 	if firstByte != '{' {
-		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "request body must be a single JSON object"})
+		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "request body must be a single JSON object"})
 		return false
 	}
 
@@ -88,11 +83,11 @@ func decodeStrictJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 	dec.DisallowUnknownFields()
 
 	if err := dec.Decode(dst); err != nil {
-		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "invalid JSON request body: " + err.Error()})
+		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "invalid JSON request body: " + err.Error()})
 		return false
 	}
 	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "request body must contain a single JSON object"})
+		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "request body must contain a single JSON object"})
 		return false
 	}
 	return true
@@ -113,11 +108,11 @@ func decodeOptionalEmptyJSON(w http.ResponseWriter, r *http.Request) bool {
 		if errors.Is(err, io.EOF) {
 			return true
 		}
-		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "invalid JSON request body: " + err.Error()})
+		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "invalid JSON request body: " + err.Error()})
 		return false
 	}
 	if firstByte != '{' {
-		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "request body must be empty or a single JSON object"})
+		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "request body must be empty or a single JSON object"})
 		return false
 	}
 
@@ -126,11 +121,11 @@ func decodeOptionalEmptyJSON(w http.ResponseWriter, r *http.Request) bool {
 
 	var empty struct{}
 	if err := dec.Decode(&empty); err != nil {
-		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "invalid JSON request body: " + err.Error()})
+		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "invalid JSON request body: " + err.Error()})
 		return false
 	}
 	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "request body must contain a single JSON object"})
+		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "request body must contain a single JSON object"})
 		return false
 	}
 	return true
@@ -202,44 +197,20 @@ func parseHexAddress(field, raw string) (common.Address, error) {
 	return addr, nil
 }
 
-// parseEndTime parses either an RFC3339 timestamp string or positive Unix seconds (as a JSON number or string).
-func parseEndTime(raw json.RawMessage) (time.Time, error) {
-	trimmed := strings.TrimSpace(string(raw))
-	if trimmed == "" || trimmed == "null" {
+// parseEndTime parses a strictly required RFC3339 timestamp string after the Unix epoch.
+func parseEndTime(raw string) (time.Time, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
 		return time.Time{}, fmt.Errorf("%w: end_time is required", domain.ErrValidation)
 	}
-
-	if strings.HasPrefix(trimmed, "\"") {
-		var s string
-		if err := json.Unmarshal(raw, &s); err != nil {
-			return time.Time{}, fmt.Errorf("%w: invalid end_time string", domain.ErrValidation)
-		}
-		if s == "" {
-			return time.Time{}, fmt.Errorf("%w: end_time is required", domain.ErrValidation)
-		}
-		if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
-			if t.Unix() <= 0 {
-				return time.Time{}, fmt.Errorf("%w: end_time must be after Unix epoch", domain.ErrValidation)
-			}
-			return t.UTC(), nil
-		}
-		if isAllDecimalDigits(s) {
-			sec, err := strconv.ParseInt(s, 10, 64)
-			if err == nil && sec > 0 {
-				return time.Unix(sec, 0).UTC(), nil
-			}
-		}
-		return time.Time{}, fmt.Errorf("%w: end_time must be an RFC3339 timestamp or positive Unix seconds", domain.ErrValidation)
+	t, err := time.Parse(time.RFC3339Nano, trimmed)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("%w: end_time must be an RFC3339 timestamp", domain.ErrValidation)
 	}
-
-	if isAllDecimalDigits(trimmed) {
-		sec, err := strconv.ParseInt(trimmed, 10, 64)
-		if err == nil && sec > 0 {
-			return time.Unix(sec, 0).UTC(), nil
-		}
+	if t.Unix() <= 0 {
+		return time.Time{}, fmt.Errorf("%w: end_time must be after Unix epoch", domain.ErrValidation)
 	}
-
-	return time.Time{}, fmt.Errorf("%w: end_time must be an RFC3339 timestamp or positive Unix seconds", domain.ErrValidation)
+	return t.UTC(), nil
 }
 
 func bigIntString(v *big.Int) string {

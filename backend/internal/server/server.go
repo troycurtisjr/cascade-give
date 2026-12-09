@@ -1,3 +1,5 @@
+//go:generate go tool oapi-codegen -config oapi-codegen.yaml openapi.yaml
+
 package server
 
 import (
@@ -8,22 +10,26 @@ import (
 	"github.com/troycurtisjr/cascade-give/internal/domain"
 )
 
-// Server wires HTTP routes, strict JSON validation, and bearer-token authentication
-// over a domain.Service implementation.
+var _ ServerInterface = (*Server)(nil)
+
+// Server wires OpenAPI-generated chi routes, strict JSON validation, bearer-token
+// authentication, and the embedded OpenAPI UI over a domain.Service implementation.
 type Server struct {
-	svc    domain.Service
-	router chi.Router
+	svc          domain.Service
+	router       chi.Router
+	bearerRoutes map[string]struct{}
 }
 
-// NewHandler constructs an http.Handler serving the Cascade Give HTTP API.
+// NewHandler constructs an http.Handler serving the Cascade Give HTTP API and /ui docs.
 // A nil (or typed-nil) svc yields 503 responses on every service-backed route.
 func NewHandler(svc domain.Service) http.Handler {
 	if isNilService(svc) {
 		svc = nil
 	}
 	s := &Server{
-		svc:    svc,
-		router: chi.NewRouter(),
+		svc:          svc,
+		router:       chi.NewRouter(),
+		bearerRoutes: loadBearerProtectedRoutes(),
 	}
 	s.routes()
 	return s.router
@@ -31,50 +37,26 @@ func NewHandler(svc domain.Service) http.Handler {
 
 func (s *Server) routes() {
 	s.router.NotFound(func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusNotFound, errorResponse{Error: "route not found"})
+		writeJSON(w, http.StatusNotFound, ErrorResponse{Error: "route not found"})
 	})
 	s.router.MethodNotAllowed(func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusMethodNotAllowed, errorResponse{Error: "method not allowed"})
+		writeJSON(w, http.StatusMethodNotAllowed, ErrorResponse{Error: "method not allowed"})
 	})
 
-	s.router.Get("/healthz", s.handleHealthz)
+	s.mountOpenAPIUI()
 
-	s.router.Route("/organizations", func(r chi.Router) {
-		r.Post("/", s.handleCreateOrganization)
-		r.Get("/", s.handleListOrganizations)
-
-		r.Route("/{orgID}", func(r chi.Router) {
-			r.Get("/", s.handleGetOrganization)
-			r.Get("/campaigns", s.handleListOrganizationCampaigns)
-
-			// Organization write routes require a bearer token owned by {orgID}.
-			r.Group(func(r chi.Router) {
-				r.Use(s.requireOrgAuth)
-				r.Post("/campaigns", s.handleCreateCampaign)
-				r.Post("/campaigns/{campaignID}/nfts/{tokenID}/burn", s.handleBurnImpactNFT)
-			})
-		})
-	})
-
-	s.router.Route("/campaigns", func(r chi.Router) {
-		r.Get("/", s.handleListCampaigns)
-		r.Route("/{campaignID}", func(r chi.Router) {
-			r.Get("/", s.handleGetCampaign)
-			r.Get("/matching-donors", s.handleListCampaignMatchingDonors)
-			r.Get("/donors", s.handleGetCampaignDonors)
-			r.Get("/nfts", s.handleListCampaignImpactNFTs)
-			r.Post("/matching-tx", s.handleBuildMatchingTx)
-			r.Post("/donate-tx", s.handleBuildDonateTx)
-		})
+	HandlerWithOptions(s, ChiServerOptions{
+		BaseRouter:  s.router,
+		Middlewares: []MiddlewareFunc{s.openAPIAuthMiddleware},
+		ErrorHandlerFunc: func(w http.ResponseWriter, _ *http.Request, err error) {
+			writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: err.Error()})
+		},
 	})
 }
 
-type healthResponse struct {
-	Status string `json:"status"`
-}
-
-func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, healthResponse{Status: "ok"})
+// GetHealthz handles GET /healthz.
+func (s *Server) GetHealthz(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, HealthResponse{Status: "ok"})
 }
 
 func (s *Server) requireService(w http.ResponseWriter) bool {

@@ -4,42 +4,20 @@ import (
 	"net/http"
 
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/go-chi/chi/v5"
 	"github.com/troycurtisjr/cascade-give/internal/domain"
 )
 
-type buildTxRequest struct {
-	From   string `json:"from"`
-	Amount string `json:"amount"`
-}
-
-type unsignedTxResponse struct {
-	From        string `json:"from"`
-	To          string `json:"to"`
-	Nonce       uint64 `json:"nonce"`
-	GasLimit    uint64 `json:"gas_limit"`
-	GasPrice    string `json:"gas_price"`
-	Value       string `json:"value"`
-	Data        string `json:"data"`
-	ChainID     string `json:"chain_id"`
-	Description string `json:"description"`
-}
-
-type buildTxResponse struct {
-	Transactions []unsignedTxResponse `json:"transactions"`
-}
-
-// handleBuildMatchingTx handles POST /campaigns/{campaignID}/matching-tx (public).
-func (s *Server) handleBuildMatchingTx(w http.ResponseWriter, r *http.Request) {
+// BuildMatchingTx handles POST /campaigns/{campaignID}/matching-tx (public).
+func (s *Server) BuildMatchingTx(w http.ResponseWriter, r *http.Request, rawCampaignID CampaignIDPath) {
 	if !s.requireService(w) {
 		return
 	}
-	campaignID, err := parseUUID("campaignID", chi.URLParam(r, "campaignID"))
+	campaignID, err := parseUUID("campaignID", rawCampaignID)
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	var req buildTxRequest
+	var req BuildMatchingTxJSONRequestBody
 	if !decodeStrictJSON(w, r, &req) {
 		return
 	}
@@ -61,17 +39,17 @@ func (s *Server) handleBuildMatchingTx(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, toBuildTxResponse(txs))
 }
 
-// handleBuildDonateTx handles POST /campaigns/{campaignID}/donate-tx (public).
-func (s *Server) handleBuildDonateTx(w http.ResponseWriter, r *http.Request) {
+// BuildDonateTx handles POST /campaigns/{campaignID}/donate-tx (public).
+func (s *Server) BuildDonateTx(w http.ResponseWriter, r *http.Request, rawCampaignID CampaignIDPath) {
 	if !s.requireService(w) {
 		return
 	}
-	campaignID, err := parseUUID("campaignID", chi.URLParam(r, "campaignID"))
+	campaignID, err := parseUUID("campaignID", rawCampaignID)
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	var req buildTxRequest
+	var req BuildDonateTxJSONRequestBody
 	if !decodeStrictJSON(w, r, &req) {
 		return
 	}
@@ -93,12 +71,12 @@ func (s *Server) handleBuildDonateTx(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, toBuildTxResponse(txs))
 }
 
-func toBuildTxResponse(txs []domain.UnsignedTx) buildTxResponse {
-	resp := buildTxResponse{
-		Transactions: make([]unsignedTxResponse, 0, len(txs)),
+func toBuildTxResponse(txs []domain.UnsignedTx) BuildTxResponse {
+	resp := BuildTxResponse{
+		Transactions: make([]UnsignedTx, 0, len(txs)),
 	}
 	for _, tx := range txs {
-		resp.Transactions = append(resp.Transactions, unsignedTxResponse{
+		resp.Transactions = append(resp.Transactions, UnsignedTx{
 			From:        tx.From.Hex(),
 			To:          tx.To.Hex(),
 			Nonce:       tx.Nonce,
@@ -106,7 +84,7 @@ func toBuildTxResponse(txs []domain.UnsignedTx) buildTxResponse {
 			GasPrice:    bigIntString(tx.GasPrice),
 			Value:       bigIntString(tx.Value),
 			Data:        common.Bytes2Hex(tx.Data),
-			ChainID:     bigIntString(tx.ChainID),
+			ChainId:     bigIntString(tx.ChainID),
 			Description: tx.Description,
 		})
 	}
