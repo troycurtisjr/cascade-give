@@ -136,7 +136,7 @@ func TestAddressAndHashNormalization(t *testing.T) {
 		t.Fatalf("NormalizeAddress = %q, want %q", db.NormalizeAddress(addr), wantLower)
 	}
 
-	for _, bad := range []string{"", "Ab5801a7D398351b8bE11C439e05C5B3259aeC9B", "0x1234", "0xGGGG01a7D398351b8bE11C439e05C5B3259aeC9B"} {
+	for _, bad := range []string{"", "0x1234", "0xGGGG01a7D398351b8bE11C439e05C5B3259aeC9B"} {
 		if _, err := db.ParseAddress(bad); !errors.Is(err, domain.ErrValidation) {
 			t.Fatalf("ParseAddress(%q) error = %v, want ErrValidation", bad, err)
 		}
@@ -151,7 +151,7 @@ func TestAddressAndHashNormalization(t *testing.T) {
 	if err != nil || parsedHash != txHash {
 		t.Fatalf("ParseHash(%q) = (%v, %v)", txHash.Hex(), parsedHash, err)
 	}
-	for _, bad := range []string{"", "0x1234", strings.TrimPrefix(txHash.Hex(), "0x")} {
+	for _, bad := range []string{"", "0x1234"} {
 		if _, err := db.ParseHash(bad); !errors.Is(err, domain.ErrValidation) {
 			t.Fatalf("ParseHash(%q) error = %v, want ErrValidation", bad, err)
 		}

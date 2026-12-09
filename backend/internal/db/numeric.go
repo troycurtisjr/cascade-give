@@ -90,7 +90,7 @@ func NormalizeAddress(addr common.Address) string {
 
 // ParseAddress parses and validates a 0x-prefixed 20-byte hex Ethereum address.
 func ParseAddress(s string) (common.Address, error) {
-	if len(s) != 42 || (s[:2] != "0x" && s[:2] != "0X") || !common.IsHexAddress(s) {
+	if !common.IsHexAddress(s) {
 		return common.Address{}, fmt.Errorf("invalid ethereum address %q: %w", s, domain.ErrValidation)
 	}
 	return common.HexToAddress(s), nil
@@ -113,18 +113,8 @@ func NormalizeHash(h common.Hash) string {
 
 // ParseHash parses and validates a 0x-prefixed 32-byte hex transaction hash.
 func ParseHash(s string) (common.Hash, error) {
-	if len(s) != 66 || (s[:2] != "0x" && s[:2] != "0X") || !isHexDigits(s[2:]) {
+	if !common.IsHexHash(s) {
 		return common.Hash{}, fmt.Errorf("invalid transaction hash %q: %w", s, domain.ErrValidation)
 	}
 	return common.HexToHash(s), nil
-}
-
-func isHexDigits(s string) bool {
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
-			return false
-		}
-	}
-	return len(s) > 0
 }

@@ -337,6 +337,7 @@ func (c *Client) explainFailedReceipt(ctx context.Context, receipt *types.Receip
 	} else {
 		var tx *rpcTransaction
 		if err := c.rpc.CallContext(ctx, &tx, "eth_getTransactionByHash", receipt.TxHash); err != nil || tx == nil {
+			// Can't get details, so just return the base error
 			return base
 		}
 		msg = CallMsg{
