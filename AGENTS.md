@@ -13,25 +13,25 @@
   - `internal/db/` — Embedded SQL migrations and `pgx/v5` Postgres `domain.Store` implementation (`NUMERIC(78, 0)` exact `uint256` storage, idempotent event ingestion, and donor cascading impact rollups).
   - `internal/eth/` — Explicit raw JSON-RPC client (`RPCCaller`), Organization ECDSA key generation, per-address nonce-locked zero-gas EIP-155 offline signing + receipt polling, ERC-20 `allowance` checks, and `[approve, call]` / `[call]` unsigned transaction builders.
   - `internal/monitor/` — Background chain header/log poller (`last_scanned_block` cursor), pure chronological cascade attribution calculator, automated post-`endTime` campaign settlement, and Impact NFT minting orchestrator.
-  - `internal/server/` — `chi/v5` router, Organization bearer-token auth middleware, strict JSON validation, and HTTP handlers decoupled via `domain.Service`.
+  - `internal/server/` — OpenAPI 3.0.3 specification (`openapi.yaml`), `//go:generate go tool oapi-codegen` `chi/v5` router & models (`openapi.gen.go`, gitignored), embedded Scalar dark-mode docs via `oaswrap/spec-ui/scalaremb` at `/ui` (`/ui/_assets/*`, `/openapi.json`, `/openapi.yaml`), Organization bearer-token auth middleware, strict JSON validation, and HTTP handlers decoupled via `domain.Service`.
   - `internal/app/` — Application coordinator wiring `contracts`, `db`, `eth`, and `monitor` to implement `domain.Service`.
 - `configs/` & `scripts/` — Local `CGT` funding config and end-to-end demo scripts.
 - `docker-compose.yml` — Local stack with single-node Hyperledger Besu QBFT dev chain (`:8545` HTTP / `:8546` WS, Chain ID `1337`, 2s blocks, Prague fork, `zeroBaseFee: true`, zero gas, 10 prefunded Hardhat/Anvil mnemonic accounts), Postgres, and `cascade-give`.
 
 ## Commands & Worktrees
 
-Toolchain (Go `1.27.4` + `solc-static` `0.8.38`) and tasks are pinned in `mise.toml`. Run from repo root:
+Toolchain (Go `1.27.4` + `solc-static` `0.8.38`, plus `oapi-codegen` pinned as a `go.mod` `tool`) and tasks are pinned in `mise.toml`. Run from repo root:
 
 ```bash
 git submodule update --init   # Initialize OpenZeppelin Contracts v5.6.1 submodule (run in each worktree compiling .sol)
-mise run generate             # Compile Solidity contracts into backend/internal/contracts/artifacts/
+mise run generate             # Compile Solidity contracts + generate OpenAPI server code via oapi-codegen
 mise run test                 # Run `generate` + `go test ./...` in backend/ (no Besu node required)
 mise run build                # Run `generate` + build backend/bin/cascade-give
 mise run server               # Build and run the HTTP API server
 docker compose up -d --wait   # Start local stack for manual/e2e testing (`docker compose down` wipes state)
 ```
 
-- When invoking `go` or `solc-static` directly (e.g. `mise exec -- go test -C backend ./internal/contracts/...`), run `mise run generate` first after cloning or editing `.sol` files so `//go:embed` artifacts exist.
+- When invoking `go` or `solc-static` directly (e.g. `mise exec -- go test -C backend ./internal/server/...`), run `mise run generate` first after cloning or editing `.sol` or `openapi.yaml` files so gitignored generated files (`artifacts/`, `openapi.gen.go`) exist.
 - **Worktree Path Ownership**: Parallel stream branches (`docs/tasks/*.md`) must **only** touch their declared **Owned Paths** (plus their own task file). Do not modify `backend/go.mod`, `backend/go.sum`, or `backend/internal/domain/` from a stream worktree unless explicitly coordinated on `main`.
 
 ## Architecture & Guardrails
@@ -52,9 +52,10 @@ docker compose up -d --wait   # Start local stack for manual/e2e testing (`docke
   - Hold a **per-address mutex** from pending nonce lookup (`eth_getTransactionCount(addr, "pending")`) through `eth_sendRawTransaction`, and **release the mutex before** polling `eth_getTransactionReceipt`.
   - Verify deployed code via `eth_getCode` (`domain.ErrContractNotFound`) before calling/transacting with contract addresses; classify RPC/EVM reverts into `domain.ErrExecutionReverted`.
   - Unsigned donor/matching-donor transaction builders check `ERC20.allowance(from, campaign)` and return `[ERC20.approve, call]` with sequential nonces when insufficient, or `[call]` when sufficient.
-- **HTTP & Auth Conventions (`internal/server`)**:
-  - Authenticate Organization write routes (`POST /organizations/{orgID}/campaigns`, `POST .../nfts/{tokenID}/burn`) via `Authorization: Bearer <token>`, returning `401` (`domain.ErrUnauthorized`) on missing/invalid tokens and `403` (`domain.ErrForbidden`) when the token belongs to a different organization. Discovery and unsigned-tx routes are public.
-  - Represent all ERC-20 token amounts and `uint256` integers in JSON requests/responses as **base-10 integer strings** (`*big.Int` internally; request amounts must be strictly positive).
+- **HTTP, OpenAPI & Auth Conventions (`internal/server`)**:
+  - Define all HTTP routes, parameters, security requirements, and request/response schemas in `backend/internal/server/openapi.yaml` (OpenAPI `3.0.3`), generating `openapi.gen.go` via `oapi-codegen` (`oapi-codegen.yaml`). Offline-embedded Scalar API docs (`oaswrap/spec-ui/scalaremb`) are served at `GET /ui` (with embedded assets under `/ui/_assets/*`) alongside `GET /openapi.json` and `GET /openapi.yaml`.
+  - Authenticate Organization write routes (`security: [{ BearerAuth: [] }]` in `openapi.yaml`: `POST /organizations/{orgID}/campaigns`, `POST .../nfts/{tokenID}/burn`) via `Authorization: Bearer <token>`, returning `401` (`domain.ErrUnauthorized`) on missing/invalid tokens and `403` (`domain.ErrForbidden`) when the token belongs to a different organization. Discovery, documentation, and unsigned-tx routes are public.
+  - Represent all ERC-20 token amounts and `uint256` integers in JSON requests/responses as **base-10 integer strings** (`*big.Int` internally; request amounts must be strictly positive), and campaign `end_time` as an RFC3339 `date-time` string.
   - Enforce strict JSON request decoding: `64 KiB` body limit (`http.MaxBytesReader`), `DisallowUnknownFields()`, and single JSON object check.
   - Error status mapping: `400` `domain.ErrValidation` / malformed JSON, `401` `domain.ErrUnauthorized`, `403` `domain.ErrForbidden`, `404` `domain.ErrNotFound` or `domain.ErrContractNotFound`, `409` `domain.ErrConflict`, `422` `domain.ErrCampaignEnded` or `domain.ErrExecutionReverted`, `504` context timeout/cancel, `502` upstream RPC/DB errors, `503` nil service dependency.
 - **Testing Patterns** (black-box `package <name>_test`, self-contained without external Besu nodes):
@@ -62,4 +63,4 @@ docker compose up -d --wait   # Start local stack for manual/e2e testing (`docke
   - `internal/db`: Unit tests for `*big.Int` numeric conversion + Postgres integration tests gated on `TEST_DATABASE_URL`.
   - `internal/eth`: Mock `RPCCaller` RLP-decoding raw signed transactions to verify EIP-155 signatures, `GasPrice == 0`, concurrent nonce serialization, receipt polling, `[approve, call]` unsigned tx building, and revert classification.
   - `internal/monitor`: Fast deterministic tests with in-memory `domain` mocks covering cascade attribution math, batched log scanning, post-`endTime` settlement, and idempotent NFT minting.
-  - `internal/server`: `httptest` with mock `domain.Service` verifying routes, bearer auth, strict JSON validation, `uint256` string formatting, and error status codes.
+  - `internal/server`: `httptest` with mock `domain.Service` verifying OpenAPI 3.0 spec validity, embedded Scalar `/ui` rendering, routes, bearer auth, strict JSON validation, RFC3339 `end_time`, `uint256` string formatting, and error status codes.

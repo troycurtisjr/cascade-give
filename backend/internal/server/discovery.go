@@ -4,65 +4,25 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/go-chi/chi/v5"
 	"github.com/troycurtisjr/cascade-give/internal/domain"
 )
 
-type matchingDonorResponse struct {
-	ID              string `json:"id"`
-	DonorAddress    string `json:"donor_address"`
-	Status          string `json:"status"`
-	CommittedAmount string `json:"committed_amount"`
-	MatchedAmount   string `json:"matched_amount"`
-	RefundedAmount  string `json:"refunded_amount"`
-}
-
-type matchingDonorsListResponse struct {
-	MatchingDonors []matchingDonorResponse `json:"matching_donors"`
-}
-
-type donationResponse struct {
-	ID         string `json:"id"`
-	DonorAddress string `json:"donor_address"`
-	Amount     string `json:"amount"`
-	BlockNumber uint64 `json:"block_number"`
-	TxHash     string `json:"tx_hash"`
-	LogIndex   uint   `json:"log_index"`
-}
-
-type donorSummaryResponse struct {
-	DonorAddress         string `json:"donor_address"`
-	TotalDonated         string `json:"total_donated"`
-	TotalMatchedUnlocked string `json:"total_matched_unlocked"`
-	OverallImpact        string `json:"overall_impact"`
-}
-
-type campaignDonorsResponse struct {
-	Donations []donationResponse     `json:"donations"`
-	Donors    []donorSummaryResponse `json:"donors"`
-}
-
-type organizationListResponse struct {
-	Organizations []organizationResponse `json:"organizations"`
-}
-
-type impactNFTsListResponse struct {
-	NFTs []impactNFTResponse `json:"nfts"`
-}
-
-// handleListOrganizations handles GET /organizations (public, supports ?q= search).
-func (s *Server) handleListOrganizations(w http.ResponseWriter, r *http.Request) {
+// ListOrganizations handles GET /organizations (public, supports ?q= search).
+func (s *Server) ListOrganizations(w http.ResponseWriter, r *http.Request, params ListOrganizationsParams) {
 	if !s.requireService(w) {
 		return
 	}
-	query := strings.TrimSpace(r.URL.Query().Get("q"))
+	var query string
+	if params.Q != nil {
+		query = strings.TrimSpace(*params.Q)
+	}
 	orgs, err := s.svc.ListOrganizations(r.Context(), query)
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	resp := organizationListResponse{
-		Organizations: make([]organizationResponse, 0, len(orgs)),
+	resp := OrganizationListResponse{
+		Organizations: make([]Organization, 0, len(orgs)),
 	}
 	for _, org := range orgs {
 		resp.Organizations = append(resp.Organizations, toOrganizationResponse(org))
@@ -70,12 +30,12 @@ func (s *Server) handleListOrganizations(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// handleGetOrganization handles GET /organizations/{orgID} (public, omits secrets).
-func (s *Server) handleGetOrganization(w http.ResponseWriter, r *http.Request) {
+// GetOrganization handles GET /organizations/{orgID} (public, omits secrets).
+func (s *Server) GetOrganization(w http.ResponseWriter, r *http.Request, rawOrgID OrgIDPath) {
 	if !s.requireService(w) {
 		return
 	}
-	orgID, err := parseUUID("orgID", chi.URLParam(r, "orgID"))
+	orgID, err := parseUUID("orgID", rawOrgID)
 	if err != nil {
 		writeError(w, err)
 		return
@@ -92,12 +52,12 @@ func (s *Server) handleGetOrganization(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, toOrganizationResponse(*org))
 }
 
-// handleListCampaigns handles GET /campaigns (public, supports ?q=, ?status=, ?org_id=).
-func (s *Server) handleListCampaigns(w http.ResponseWriter, r *http.Request) {
+// ListCampaigns handles GET /campaigns (public, supports ?q=, ?status=, ?org_id=).
+func (s *Server) ListCampaigns(w http.ResponseWriter, r *http.Request, params ListCampaignsParams) {
 	if !s.requireService(w) {
 		return
 	}
-	filter, err := parseCampaignFilter(r, true)
+	filter, err := buildCampaignFilter(params.Q, params.Status, params.OrgId)
 	if err != nil {
 		writeError(w, err)
 		return
@@ -110,12 +70,12 @@ func (s *Server) handleListCampaigns(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, toCampaignListResponse(campaigns))
 }
 
-// handleGetCampaign handles GET /campaigns/{campaignID} (public).
-func (s *Server) handleGetCampaign(w http.ResponseWriter, r *http.Request) {
+// GetCampaign handles GET /campaigns/{campaignID} (public).
+func (s *Server) GetCampaign(w http.ResponseWriter, r *http.Request, rawCampaignID CampaignIDPath) {
 	if !s.requireService(w) {
 		return
 	}
-	campaignID, err := parseUUID("campaignID", chi.URLParam(r, "campaignID"))
+	campaignID, err := parseUUID("campaignID", rawCampaignID)
 	if err != nil {
 		writeError(w, err)
 		return
@@ -132,12 +92,12 @@ func (s *Server) handleGetCampaign(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, toCampaignResponse(*campaign))
 }
 
-// handleListCampaignMatchingDonors handles GET /campaigns/{campaignID}/matching-donors (public).
-func (s *Server) handleListCampaignMatchingDonors(w http.ResponseWriter, r *http.Request) {
+// ListCampaignMatchingDonors handles GET /campaigns/{campaignID}/matching-donors (public).
+func (s *Server) ListCampaignMatchingDonors(w http.ResponseWriter, r *http.Request, rawCampaignID CampaignIDPath) {
 	if !s.requireService(w) {
 		return
 	}
-	campaignID, err := parseUUID("campaignID", chi.URLParam(r, "campaignID"))
+	campaignID, err := parseUUID("campaignID", rawCampaignID)
 	if err != nil {
 		writeError(w, err)
 		return
@@ -147,12 +107,12 @@ func (s *Server) handleListCampaignMatchingDonors(w http.ResponseWriter, r *http
 		writeError(w, err)
 		return
 	}
-	resp := matchingDonorsListResponse{
-		MatchingDonors: make([]matchingDonorResponse, 0, len(donors)),
+	resp := MatchingDonorsListResponse{
+		MatchingDonors: make([]MatchingDonor, 0, len(donors)),
 	}
 	for _, d := range donors {
-		resp.MatchingDonors = append(resp.MatchingDonors, matchingDonorResponse{
-			ID:              d.ID,
+		resp.MatchingDonors = append(resp.MatchingDonors, MatchingDonor{
+			Id:              d.ID,
 			DonorAddress:    d.DonorAddress.Hex(),
 			Status:          string(d.Status),
 			CommittedAmount: bigIntString(d.CommittedAmount),
@@ -163,12 +123,12 @@ func (s *Server) handleListCampaignMatchingDonors(w http.ResponseWriter, r *http
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// handleGetCampaignDonors handles GET /campaigns/{campaignID}/donors (public).
-func (s *Server) handleGetCampaignDonors(w http.ResponseWriter, r *http.Request) {
+// GetCampaignDonors handles GET /campaigns/{campaignID}/donors (public).
+func (s *Server) GetCampaignDonors(w http.ResponseWriter, r *http.Request, rawCampaignID CampaignIDPath) {
 	if !s.requireService(w) {
 		return
 	}
-	campaignID, err := parseUUID("campaignID", chi.URLParam(r, "campaignID"))
+	campaignID, err := parseUUID("campaignID", rawCampaignID)
 	if err != nil {
 		writeError(w, err)
 		return
@@ -182,37 +142,37 @@ func (s *Server) handleGetCampaignDonors(w http.ResponseWriter, r *http.Request)
 		writeError(w, errEmptyResult)
 		return
 	}
-	resp := campaignDonorsResponse{
-		Donations: make([]donationResponse, 0, len(result.Donations)),
-		Donors:    make([]donorSummaryResponse, 0, len(result.Donors)),
+	resp := CampaignDonorsResponse{
+		Donations: make([]Donation, 0, len(result.Donations)),
+		Donors:    make([]DonorSummary, 0, len(result.Donors)),
 	}
 	for _, d := range result.Donations {
-		resp.Donations = append(resp.Donations, donationResponse{
-			ID:         d.ID,
+		resp.Donations = append(resp.Donations, Donation{
+			Id:           d.ID,
 			DonorAddress: d.DonorAddress.Hex(),
-			Amount:     bigIntString(d.Amount),
-			BlockNumber: d.BlockNumber,
-			TxHash:     d.TxHash.Hex(),
-			LogIndex:   d.LogIndex,
+			Amount:       bigIntString(d.Amount),
+			BlockNumber:  d.BlockNumber,
+			TxHash:       d.TxHash.Hex(),
+			LogIndex:     d.LogIndex,
 		})
 	}
 	for _, d := range result.Donors {
-		resp.Donors = append(resp.Donors, donorSummaryResponse{
-			DonorAddress:        d.DonorAddress.Hex(),
-			TotalDonated:        bigIntString(d.TotalDonated),
+		resp.Donors = append(resp.Donors, DonorSummary{
+			DonorAddress:         d.DonorAddress.Hex(),
+			TotalDonated:         bigIntString(d.TotalDonated),
 			TotalMatchedUnlocked: bigIntString(d.TotalMatchedUnlocked),
-			OverallImpact:       bigIntString(d.OverallImpact),
+			OverallImpact:        bigIntString(d.OverallImpact),
 		})
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// handleListCampaignImpactNFTs handles GET /campaigns/{campaignID}/nfts (public).
-func (s *Server) handleListCampaignImpactNFTs(w http.ResponseWriter, r *http.Request) {
+// ListCampaignImpactNFTs handles GET /campaigns/{campaignID}/nfts (public).
+func (s *Server) ListCampaignImpactNFTs(w http.ResponseWriter, r *http.Request, rawCampaignID CampaignIDPath) {
 	if !s.requireService(w) {
 		return
 	}
-	campaignID, err := parseUUID("campaignID", chi.URLParam(r, "campaignID"))
+	campaignID, err := parseUUID("campaignID", rawCampaignID)
 	if err != nil {
 		writeError(w, err)
 		return
@@ -222,11 +182,11 @@ func (s *Server) handleListCampaignImpactNFTs(w http.ResponseWriter, r *http.Req
 		writeError(w, err)
 		return
 	}
-	resp := impactNFTsListResponse{
-		NFTs: make([]impactNFTResponse, 0, len(nfts)),
+	resp := ImpactNFTsListResponse{
+		Nfts: make([]ImpactNFT, 0, len(nfts)),
 	}
 	for _, n := range nfts {
-		resp.NFTs = append(resp.NFTs, toImpactNFTResponse(n))
+		resp.Nfts = append(resp.Nfts, toImpactNFTResponse(n))
 	}
 	writeJSON(w, http.StatusOK, resp)
 }

@@ -3,7 +3,7 @@ go = "1.27.4"
 "github:ethereum/solidity" = "0.8.38"
 
 [tasks.generate]
-description = "Run go generate (compiles Solidity smart contracts)"
+description = "Run go generate (compiles Solidity smart contracts and generates OpenAPI server code)"
 dir = "backend"
 run = "go generate ./..."
 

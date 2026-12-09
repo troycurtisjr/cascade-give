@@ -1,0 +1,1020 @@
+openapi: 3.0.3
+info:
+  title: Cascade Give API
+  version: 1.0.0
+  description: |
+    Ethereum-backed cascading matching-funds donation microservice API.
+
+    ### Conventions
+    - **Token Amounts & `uint256` Values**: All ERC-20 token amounts, NFT `token_id` values, gas prices, values, and chain IDs are serialized as **base-10 integer strings** to preserve exact 256-bit precision.
+    - **Authentication**: Organization write endpoints (`POST /organizations/{orgID}/campaigns` and `POST /organizations/{orgID}/campaigns/{campaignID}/nfts/{tokenID}/burn`) require an `Authorization: Bearer <api_token>` header using the token returned once at organization signup (`POST /organizations`). Discovery and unsigned transaction endpoints are public.
+    - **Strict JSON Requests**: Request bodies are capped at `64 KiB`, must be a single JSON object, and reject unknown properties.
+
+servers:
+  - url: /
+    description: Current Cascade Give API server
+
+tags:
+  - name: System
+    description: Service health and operational probes
+  - name: Organizations
+    description: Organization onboarding, discovery, campaign deployment, and Impact NFT management
+  - name: Campaigns
+    description: Public campaign discovery, donation history, matching pools, and cascading impact rollups
+  - name: Transactions
+    description: Unsigned Ethereum transaction builders for Donors and Matching Donors
+
+paths:
+  /healthz:
+    get:
+      tags: [System]
+      operationId: getHealthz
+      summary: Liveness health check
+      description: Returns `200 OK` when the HTTP server is up and accepting requests.
+      responses:
+        "200":
+          description: Server is healthy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+
+  /organizations:
+    post:
+      tags: [Organizations]
+      operationId: createOrganization
+      summary: Register a new Organization
+      description: |
+        Public signup endpoint that creates an Organization, generates a managed Ethereum signing keypair for zero-gas contract deployment and settlement, and returns a plaintext `api_token` **once**.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateOrganizationRequest"
+      responses:
+        "201":
+          description: Organization created (includes one-time `api_token`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreateOrganizationResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "502":
+          $ref: "#/components/responses/BadGateway"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "504":
+          $ref: "#/components/responses/GatewayTimeout"
+
+    get:
+      tags: [Organizations]
+      operationId: listOrganizations
+      summary: List Organizations
+      description: Public discovery endpoint listing registered Organizations, optionally filtered by a search query across `name` and `mission`.
+      parameters:
+        - $ref: "#/components/parameters/SearchQuery"
+      responses:
+        "200":
+          description: Matching organizations
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrganizationListResponse"
+        "502":
+          $ref: "#/components/responses/BadGateway"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "504":
+          $ref: "#/components/responses/GatewayTimeout"
+
+  /organizations/{orgID}:
+    get:
+      tags: [Organizations]
+      operationId: getOrganization
+      summary: Get an Organization by ID
+      description: Returns public metadata and wallet address for a single Organization. Never exposes private keys or API token hashes.
+      parameters:
+        - $ref: "#/components/parameters/OrgIDPath"
+      responses:
+        "200":
+          description: Organization details
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Organization"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "502":
+          $ref: "#/components/responses/BadGateway"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "504":
+          $ref: "#/components/responses/GatewayTimeout"
+
+  /organizations/{orgID}/campaigns:
+    get:
+      tags: [Organizations]
+      operationId: listOrganizationCampaigns
+      summary: List Campaigns for an Organization
+      description: Lists all Campaigns deployed by `{orgID}`, optionally filtered by text query and lifecycle status.
+      parameters:
+        - $ref: "#/components/parameters/OrgIDPath"
+        - $ref: "#/components/parameters/SearchQuery"
+        - $ref: "#/components/parameters/CampaignStatusQuery"
+      responses:
+        "200":
+          description: Organization campaigns
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CampaignListResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "502":
+          $ref: "#/components/responses/BadGateway"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "504":
+          $ref: "#/components/responses/GatewayTimeout"
+
+    post:
+      tags: [Organizations]
+      operationId: createCampaign
+      summary: Deploy and register a new Campaign
+      description: |
+        Deploys dedicated on-chain `Campaign` and `CampaignImpactNFT` smart contracts signed by the Organization's managed wallet and begins background event monitoring. Requires `{orgID}`'s bearer token.
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrgIDPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateCampaignRequest"
+      responses:
+        "201":
+          description: Campaign deployed and persisted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Campaign"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+        "502":
+          $ref: "#/components/responses/BadGateway"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "504":
+          $ref: "#/components/responses/GatewayTimeout"
+
+  /organizations/{orgID}/campaigns/{campaignID}/nfts/{tokenID}/burn:
+    post:
+      tags: [Organizations]
+      operationId: burnImpactNFT
+      summary: Burn a Campaign Impact NFT
+      description: |
+        Burns an issued `CampaignImpactNFT` on-chain using `{orgID}`'s managed wallet and marks it burned in Postgres (excluding it from future cascading impact rollups). The request body may be empty or `{}`.
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrgIDPath"
+        - $ref: "#/components/parameters/CampaignIDPath"
+        - $ref: "#/components/parameters/TokenIDPath"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EmptyObject"
+      responses:
+        "200":
+          description: Updated burned Impact NFT record
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ImpactNFT"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+        "502":
+          $ref: "#/components/responses/BadGateway"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "504":
+          $ref: "#/components/responses/GatewayTimeout"
+
+  /campaigns:
+    get:
+      tags: [Campaigns]
+      operationId: listCampaigns
+      summary: List Campaigns
+      description: Public discovery endpoint listing Campaigns across all Organizations, with optional search, status, and organization filters.
+      parameters:
+        - $ref: "#/components/parameters/SearchQuery"
+        - $ref: "#/components/parameters/CampaignStatusQuery"
+        - $ref: "#/components/parameters/OrgIDQuery"
+      responses:
+        "200":
+          description: Matching campaigns
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CampaignListResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "502":
+          $ref: "#/components/responses/BadGateway"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "504":
+          $ref: "#/components/responses/GatewayTimeout"
+
+  /campaigns/{campaignID}:
+    get:
+      tags: [Campaigns]
+      operationId: getCampaign
+      summary: Get a Campaign by ID
+      description: Returns metadata, deployed contract addresses, lifecycle status, and scan cursor for a Campaign.
+      parameters:
+        - $ref: "#/components/parameters/CampaignIDPath"
+      responses:
+        "200":
+          description: Campaign details
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Campaign"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "502":
+          $ref: "#/components/responses/BadGateway"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "504":
+          $ref: "#/components/responses/GatewayTimeout"
+
+  /campaigns/{campaignID}/matching-donors:
+    get:
+      tags: [Campaigns]
+      operationId: listCampaignMatchingDonors
+      summary: List Matching Donors for a Campaign
+      description: Lists all on-chain Matching Donor commitments registered for `{campaignID}` along with their settled matched and refunded amounts.
+      parameters:
+        - $ref: "#/components/parameters/CampaignIDPath"
+      responses:
+        "200":
+          description: Campaign matching donors
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MatchingDonorsListResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "502":
+          $ref: "#/components/responses/BadGateway"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "504":
+          $ref: "#/components/responses/GatewayTimeout"
+
+  /campaigns/{campaignID}/donors:
+    get:
+      tags: [Campaigns]
+      operationId: getCampaignDonors
+      summary: Get Campaign Donations and Cascading Impact Rollups
+      description: |
+        Returns chronological individual donations plus per-donor cascading impact summaries (`overall_impact = total_donated + total_matched_unlocked` across non-burned Impact NFTs).
+      parameters:
+        - $ref: "#/components/parameters/CampaignIDPath"
+      responses:
+        "200":
+          description: Donations and donor cascading impact summaries
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CampaignDonorsResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "502":
+          $ref: "#/components/responses/BadGateway"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "504":
+          $ref: "#/components/responses/GatewayTimeout"
+
+  /campaigns/{campaignID}/nfts:
+    get:
+      tags: [Campaigns]
+      operationId: listCampaignImpactNFTs
+      summary: List Impact NFTs for a Campaign
+      description: Lists all `CampaignImpactNFT` tokens minted after settlement for `{campaignID}`, including burn state.
+      parameters:
+        - $ref: "#/components/parameters/CampaignIDPath"
+      responses:
+        "200":
+          description: Minted Campaign Impact NFTs
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ImpactNFTsListResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "502":
+          $ref: "#/components/responses/BadGateway"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "504":
+          $ref: "#/components/responses/GatewayTimeout"
+
+  /campaigns/{campaignID}/matching-tx:
+    post:
+      tags: [Transactions]
+      operationId: buildMatchingTx
+      summary: Build unsigned Matching Donor commitment transaction(s)
+      description: |
+        Inspects the caller's current ERC-20 allowance for the Campaign contract and returns either `[ERC20.approve, Campaign.registerMatchingDonor]` with sequential pending nonces when allowance is insufficient, or `[Campaign.registerMatchingDonor]` when allowance is sufficient.
+      parameters:
+        - $ref: "#/components/parameters/CampaignIDPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BuildTxRequest"
+      responses:
+        "200":
+          description: Ordered unsigned transactions ready for client signing
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BuildTxResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+        "502":
+          $ref: "#/components/responses/BadGateway"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "504":
+          $ref: "#/components/responses/GatewayTimeout"
+
+  /campaigns/{campaignID}/donate-tx:
+    post:
+      tags: [Transactions]
+      operationId: buildDonateTx
+      summary: Build unsigned Donor contribution transaction(s)
+      description: |
+        Inspects the caller's current ERC-20 allowance for the Campaign contract and returns either `[ERC20.approve, Campaign.donate]` with sequential pending nonces when allowance is insufficient, or `[Campaign.donate]` when allowance is sufficient.
+      parameters:
+        - $ref: "#/components/parameters/CampaignIDPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BuildTxRequest"
+      responses:
+        "200":
+          description: Ordered unsigned transactions ready for client signing
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BuildTxResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+        "502":
+          $ref: "#/components/responses/BadGateway"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "504":
+          $ref: "#/components/responses/GatewayTimeout"
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      description: Organization API token returned once on `POST /organizations`. Must belong to the `{orgID}` in the request path.
+
+  parameters:
+    OrgIDPath:
+      name: orgID
+      in: path
+      required: true
+      description: Canonical 36-character Organization UUID
+      schema:
+        type: string
+        format: uuid
+        x-go-type: string
+        example: "550e8400-e29b-41d4-a716-446655440000"
+
+    CampaignIDPath:
+      name: campaignID
+      in: path
+      required: true
+      description: Canonical 36-character Campaign UUID
+      schema:
+        type: string
+        format: uuid
+        x-go-type: string
+        example: "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+
+    TokenIDPath:
+      name: tokenID
+      in: path
+      required: true
+      description: Strictly positive base-10 `uint256` NFT token ID
+      schema:
+        $ref: "#/components/schemas/PositiveUint256String"
+
+    SearchQuery:
+      name: q
+      in: query
+      required: false
+      description: Optional case-insensitive search substring
+      schema:
+        type: string
+        example: "Clean Water"
+
+    CampaignStatusQuery:
+      name: status
+      in: query
+      required: false
+      description: Optional campaign lifecycle status filter (`in_progress` or `ended`)
+      schema:
+        $ref: "#/components/schemas/CampaignStatus"
+
+    OrgIDQuery:
+      name: org_id
+      in: query
+      required: false
+      description: Optional Organization UUID filter
+      schema:
+        type: string
+        format: uuid
+        x-go-type: string
+        example: "550e8400-e29b-41d4-a716-446655440000"
+
+  responses:
+    BadRequest:
+      description: Validation failure or malformed JSON request
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    Unauthorized:
+      description: Missing, malformed, or unknown bearer token
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    Forbidden:
+      description: Authenticated Organization does not own `{orgID}`
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    NotFound:
+      description: Resource or on-chain contract not found
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    Conflict:
+      description: Conflicting resource state
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    UnprocessableEntity:
+      description: Campaign already ended or EVM contract execution reverted
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    BadGateway:
+      description: Upstream Ethereum JSON-RPC or database failure
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    ServiceUnavailable:
+      description: Service dependency unavailable
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    GatewayTimeout:
+      description: Request timed out waiting for upstream dependency
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+
+  schemas:
+    EthAddress:
+      type: string
+      description: "`0x`-prefixed 20-byte non-zero Ethereum hex address"
+      pattern: "^0x[0-9a-fA-F]{40}$"
+      x-go-type: string
+      example: "0x1111111111111111111111111111111111111111"
+
+    TxHash:
+      type: string
+      description: "`0x`-prefixed 32-byte Ethereum transaction hash"
+      pattern: "^0x[0-9a-fA-F]{64}$"
+      x-go-type: string
+      example: "0x3333333333333333333333333333333333333333333333333333333333333333"
+
+    Uint256String:
+      type: string
+      description: Non-negative 256-bit integer formatted as a base-10 decimal string
+      pattern: "^[0-9]+$"
+      x-go-type: string
+      example: "1000000000000000000"
+
+    PositiveUint256String:
+      type: string
+      description: Strictly positive 256-bit integer formatted as a base-10 decimal string
+      pattern: "^[1-9][0-9]*$"
+      x-go-type: string
+      example: "1000000000000000000"
+
+    CampaignStatus:
+      type: string
+      description: Lifecycle status of a Campaign
+      enum:
+        - in_progress
+        - ended
+      x-go-type: string
+      example: "in_progress"
+
+    MatchingStatus:
+      type: string
+      description: Settlement status of a Matching Donor commitment
+      enum:
+        - in_progress
+        - settled
+      x-go-type: string
+      example: "in_progress"
+
+    EmptyObject:
+      type: object
+      description: Optional empty JSON object
+      additionalProperties: false
+
+    HealthResponse:
+      type: object
+      required:
+        - status
+      properties:
+        status:
+          type: string
+          example: "ok"
+
+    ErrorResponse:
+      type: object
+      required:
+        - error
+      properties:
+        error:
+          type: string
+          description: Human-readable error message
+          example: "validation failed: name is required"
+
+    CreateOrganizationRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - name
+        - mission
+      properties:
+        name:
+          type: string
+          description: Display name of the Organization
+          example: "Clean Water Foundation"
+        mission:
+          type: string
+          description: Mission statement of the Organization
+          example: "Drilling solar-powered clean water wells"
+
+    Organization:
+      type: object
+      required:
+        - id
+        - name
+        - mission
+        - wallet_address
+        - created_at
+      properties:
+        id:
+          type: string
+          format: uuid
+          x-go-type: string
+          example: "550e8400-e29b-41d4-a716-446655440000"
+        name:
+          type: string
+          example: "Clean Water Foundation"
+        mission:
+          type: string
+          example: "Drilling solar-powered clean water wells"
+        wallet_address:
+          $ref: "#/components/schemas/EthAddress"
+        created_at:
+          type: string
+          format: date-time
+          example: "2026-12-07T22:00:00Z"
+
+    CreateOrganizationResponse:
+      type: object
+      required:
+        - id
+        - name
+        - mission
+        - wallet_address
+        - created_at
+        - api_token
+      properties:
+        id:
+          type: string
+          format: uuid
+          x-go-type: string
+          example: "550e8400-e29b-41d4-a716-446655440000"
+        name:
+          type: string
+          example: "Clean Water Foundation"
+        mission:
+          type: string
+          example: "Drilling solar-powered clean water wells"
+        wallet_address:
+          $ref: "#/components/schemas/EthAddress"
+        created_at:
+          type: string
+          format: date-time
+          example: "2026-12-07T22:00:00Z"
+        api_token:
+          type: string
+          description: Plaintext bearer token for Organization write operations (returned only once)
+          example: "cg_live_a1b2c3d4e5f6"
+
+    OrganizationListResponse:
+      type: object
+      required:
+        - organizations
+      properties:
+        organizations:
+          type: array
+          items:
+            $ref: "#/components/schemas/Organization"
+
+    CreateCampaignRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - name
+        - description
+        - end_time
+        - beneficiary
+        - token
+      properties:
+        name:
+          type: string
+          description: Campaign title
+          example: "Clean Water Wells 2027"
+        description:
+          type: string
+          description: Campaign description and funding purpose
+          example: "1:1 cascading match pool for rural water access"
+        end_time:
+          type: string
+          format: date-time
+          x-go-type: string
+          description: Campaign settlement cutoff as an RFC3339 timestamp in the future
+          example: "2027-01-15T00:00:00Z"
+        beneficiary:
+          $ref: "#/components/schemas/EthAddress"
+        token:
+          $ref: "#/components/schemas/EthAddress"
+
+    Campaign:
+      type: object
+      required:
+        - id
+        - org_id
+        - name
+        - description
+        - token_address
+        - beneficiary_address
+        - contract_address
+        - nft_contract_address
+        - end_time
+        - status
+        - seed_block
+        - last_scanned_block
+        - created_at
+      properties:
+        id:
+          type: string
+          format: uuid
+          x-go-type: string
+          example: "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+        org_id:
+          type: string
+          format: uuid
+          x-go-type: string
+          example: "550e8400-e29b-41d4-a716-446655440000"
+        name:
+          type: string
+          example: "Clean Water Wells 2027"
+        description:
+          type: string
+          example: "1:1 cascading match pool for rural water access"
+        token_address:
+          $ref: "#/components/schemas/EthAddress"
+        beneficiary_address:
+          $ref: "#/components/schemas/EthAddress"
+        contract_address:
+          $ref: "#/components/schemas/EthAddress"
+        nft_contract_address:
+          $ref: "#/components/schemas/EthAddress"
+        end_time:
+          type: string
+          format: date-time
+          example: "2027-01-15T00:00:00Z"
+        status:
+          $ref: "#/components/schemas/CampaignStatus"
+        seed_block:
+          type: integer
+          format: uint64
+          x-go-type: uint64
+          example: 12345
+        last_scanned_block:
+          type: integer
+          format: uint64
+          x-go-type: uint64
+          example: 12350
+        created_at:
+          type: string
+          format: date-time
+          example: "2026-12-07T22:00:00Z"
+
+    CampaignListResponse:
+      type: object
+      required:
+        - campaigns
+      properties:
+        campaigns:
+          type: array
+          items:
+            $ref: "#/components/schemas/Campaign"
+
+    MatchingDonor:
+      type: object
+      required:
+        - id
+        - donor_address
+        - status
+        - committed_amount
+        - matched_amount
+        - refunded_amount
+      properties:
+        id:
+          type: string
+          format: uuid
+          x-go-type: string
+          example: "2b6f0e4e-9d1a-4c3f-8b2a-111111111111"
+        donor_address:
+          $ref: "#/components/schemas/EthAddress"
+        status:
+          $ref: "#/components/schemas/MatchingStatus"
+        committed_amount:
+          $ref: "#/components/schemas/Uint256String"
+        matched_amount:
+          $ref: "#/components/schemas/Uint256String"
+        refunded_amount:
+          $ref: "#/components/schemas/Uint256String"
+
+    MatchingDonorsListResponse:
+      type: object
+      required:
+        - matching_donors
+      properties:
+        matching_donors:
+          type: array
+          items:
+            $ref: "#/components/schemas/MatchingDonor"
+
+    Donation:
+      type: object
+      required:
+        - id
+        - donor_address
+        - amount
+        - block_number
+        - tx_hash
+        - log_index
+      properties:
+        id:
+          type: string
+          format: uuid
+          x-go-type: string
+          example: "9a1c2d3e-4f5a-6b7c-8d9e-0123456789ab"
+        donor_address:
+          $ref: "#/components/schemas/EthAddress"
+        amount:
+          $ref: "#/components/schemas/Uint256String"
+        block_number:
+          type: integer
+          format: uint64
+          x-go-type: uint64
+          example: 12346
+        tx_hash:
+          $ref: "#/components/schemas/TxHash"
+        log_index:
+          type: integer
+          x-go-type: uint
+          example: 0
+
+    DonorSummary:
+      type: object
+      required:
+        - donor_address
+        - total_donated
+        - total_matched_unlocked
+        - overall_impact
+      properties:
+        donor_address:
+          $ref: "#/components/schemas/EthAddress"
+        total_donated:
+          $ref: "#/components/schemas/Uint256String"
+        total_matched_unlocked:
+          $ref: "#/components/schemas/Uint256String"
+        overall_impact:
+          $ref: "#/components/schemas/Uint256String"
+
+    CampaignDonorsResponse:
+      type: object
+      required:
+        - donations
+        - donors
+      properties:
+        donations:
+          type: array
+          items:
+            $ref: "#/components/schemas/Donation"
+        donors:
+          type: array
+          items:
+            $ref: "#/components/schemas/DonorSummary"
+
+    ImpactNFT:
+      type: object
+      required:
+        - id
+        - campaign_id
+        - token_id
+        - donor_address
+        - matching_donor_address
+        - impact_amount
+        - tx_hash
+        - burned
+      properties:
+        id:
+          type: string
+          format: uuid
+          x-go-type: string
+          example: "f47ac10b-58cc-4372-a567-0e02b2c3d479"
+        campaign_id:
+          type: string
+          format: uuid
+          x-go-type: string
+          example: "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+        token_id:
+          $ref: "#/components/schemas/PositiveUint256String"
+        donor_address:
+          $ref: "#/components/schemas/EthAddress"
+        matching_donor_address:
+          $ref: "#/components/schemas/EthAddress"
+        impact_amount:
+          $ref: "#/components/schemas/Uint256String"
+        tx_hash:
+          $ref: "#/components/schemas/TxHash"
+        burned:
+          type: boolean
+          example: false
+
+    ImpactNFTsListResponse:
+      type: object
+      required:
+        - nfts
+      properties:
+        nfts:
+          type: array
+          items:
+            $ref: "#/components/schemas/ImpactNFT"
+
+    BuildTxRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - from
+        - amount
+      properties:
+        from:
+          $ref: "#/components/schemas/EthAddress"
+        amount:
+          $ref: "#/components/schemas/PositiveUint256String"
+
+    UnsignedTx:
+      type: object
+      required:
+        - from
+        - to
+        - nonce
+        - gas_limit
+        - gas_price
+        - value
+        - data
+        - chain_id
+        - description
+      properties:
+        from:
+          $ref: "#/components/schemas/EthAddress"
+        to:
+          $ref: "#/components/schemas/EthAddress"
+        nonce:
+          type: integer
+          format: uint64
+          x-go-type: uint64
+          example: 5
+        gas_limit:
+          type: integer
+          format: uint64
+          x-go-type: uint64
+          example: 200000
+        gas_price:
+          $ref: "#/components/schemas/Uint256String"
+        value:
+          $ref: "#/components/schemas/Uint256String"
+        data:
+          type: string
+          description: Hex-encoded EVM transaction calldata (without `0x` prefix)
+          example: "095ea7b3000000000000000000000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        chain_id:
+          $ref: "#/components/schemas/Uint256String"
+        description:
+          type: string
+          description: Human-readable summary of the contract call (e.g., `ERC20.approve`, `Campaign.donate`)
+          example: "Campaign.donate"
+
+    BuildTxResponse:
+      type: object
+      required:
+        - transactions
+      properties:
+        transactions:
+          type: array
+          items:
+            $ref: "#/components/schemas/UnsignedTx"
