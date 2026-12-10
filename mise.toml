@@ -33,9 +33,3 @@ description = "Build the cgt-setup CLI (deploy CGT and fund Besu dev accounts)"
 depends = ["generate"]
 dir = "backend"
 run = "go build -o bin/cgt-setup ./cmd/cgt-setup"
-
-[tasks.sim]
-description = "Build the cascade-sim CLI (end-to-end cascade simulation)"
-depends = ["generate"]
-dir = "backend"
-run = "go build -o bin/cascade-sim ./cmd/cascade-sim"
