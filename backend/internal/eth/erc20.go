@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/troycurtisjr/cascade-give/internal/contracts"
 	"github.com/troycurtisjr/cascade-give/internal/domain"
 )
 
@@ -21,35 +22,16 @@ type TokenCallTxParams struct {
 	CallDescription  string
 }
 
-func packERC20Allowance(owner, spender common.Address) []byte {
-	out := make([]byte, 0, 4+32+32)
-	out = append(out, 0xdd, 0x62, 0xed, 0x3e) // allowance(address,address)
-	out = append(out, common.LeftPadBytes(owner.Bytes(), 32)...)
-	out = append(out, common.LeftPadBytes(spender.Bytes(), 32)...)
-	return out
-}
-
-func unpackERC20Allowance(output []byte) (*big.Int, error) {
-	if len(output) != 32 {
-		return nil, fmt.Errorf("%w: invalid allowance return length %d", domain.ErrExecutionReverted, len(output))
-	}
-	return new(big.Int).SetBytes(output), nil
-}
-
-func packERC20Approve(spender common.Address, amount *big.Int) []byte {
-	out := make([]byte, 0, 4+32+32)
-	out = append(out, 0x09, 0x5e, 0xa7, 0xb3) // approve(address,uint256)
-	out = append(out, common.LeftPadBytes(spender.Bytes(), 32)...)
-	out = append(out, common.LeftPadBytes(amount.Bytes(), 32)...)
-	return out
-}
-
 func (c *Client) erc20Allowance(ctx context.Context, token, owner, spender common.Address) (*big.Int, error) {
-	out, err := c.CallContract(ctx, token, packERC20Allowance(owner, spender))
+	data, err := contracts.PackAllowanceERC20(owner, spender)
 	if err != nil {
 		return nil, fmt.Errorf("erc20 allowance(%s,%s): %w", owner.Hex(), spender.Hex(), err)
 	}
-	return unpackERC20Allowance(out)
+	out, err := c.CallContract(ctx, token, data)
+	if err != nil {
+		return nil, fmt.Errorf("erc20 allowance(%s,%s): %w", owner.Hex(), spender.Hex(), err)
+	}
+	return contracts.UnpackAllowanceERC20(out)
 }
 
 func newUnsignedTx(from, to common.Address, nonce, gasLimit uint64, data []byte, chainID *big.Int, desc string) domain.UnsignedTx {
@@ -117,7 +99,10 @@ func (c *Client) BuildTokenCallTxs(ctx context.Context, params TokenCallTxParams
 		}, nil
 	}
 
-	approveData := packERC20Approve(params.SpenderAndTarget, params.Amount)
+	approveData, err := contracts.PackApproveERC20(params.SpenderAndTarget, params.Amount)
+	if err != nil {
+		return nil, err
+	}
 	approveDesc := fmt.Sprintf("Approve %s to spend tokens for %s", params.SpenderAndTarget.Hex(), desc)
 	return []domain.UnsignedTx{
 		newUnsignedTx(params.From, params.TokenAddress, nonce, approveGasLimit, approveData, chainID, approveDesc),
