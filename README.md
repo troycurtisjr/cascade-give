@@ -62,6 +62,17 @@ This project uses `mise` to make installing cli requirements and running tasks e
 > mise test
 ```
 
+### Manual alternatives
+
+If you don't use `mise` and don't want to install it, alternatively you can run the commands manually. You will need solidity 0.8.38 installed, and you may have to create a simlink to `solc` named `solc-static`, which is what the `mise` install solidity command is named.  Once you have that:
+
+```bash
+cd backend
+go generate ./...
+go test ./...
+go build -o bin/cascade-give ./cmd/cascade-give
+```
+
 ### Local Simulation
 
 For a full local simulation a docker-compose file is provided. This launches a private local blockchain instance using Besu, a local postgres database, and a container running the microservice. 
