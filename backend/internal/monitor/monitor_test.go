@@ -588,21 +588,18 @@ func TestClientMintAndRevertClassification(t *testing.T) {
 	unDeployed := addr("0x0000000000000000000000000000000000000099")
 	donor := addr("0x00000000000000000000000000000000000000d1")
 	matchingDonor := addr("0x00000000000000000000000000000000000000e1")
-	txHash := common.HexToHash("0x1234")
 
-	codec := &mockCodec{
-		impactLogs: map[string]*domain.ImpactMintedEvent{
-			txHash.Hex(): {
-				TokenID:       bigI(7),
-				Donor:         donor,
-				MatchingDonor: matchingDonor,
-				ImpactAmount:  bigI(50),
-			},
-		},
+	codec := &mockCodec{impactLogs: make(map[string]*domain.ImpactMintedEvent)}
+	impactEvent := &domain.ImpactMintedEvent{
+		TokenID:       bigI(7),
+		Donor:         donor,
+		MatchingDonor: matchingDonor,
+		ImpactAmount:  bigI(50),
 	}
 
 	receiptStatus := "0x1"
 	var decodedTx types.Transaction
+	var sentHash common.Hash
 	caller := rpcFunc(func(method string, args []any) (any, error) {
 		switch method {
 		case "eth_chainId":
@@ -622,16 +619,19 @@ func TestClientMintAndRevertClassification(t *testing.T) {
 			if err := rlp.DecodeBytes(rawBytes, &decodedTx); err != nil {
 				return nil, err
 			}
-			return txHash, nil
+			sentHash = crypto.Keccak256Hash(rawBytes)
+			codec.impactLogs[sentHash.Hex()] = impactEvent
+			return sentHash, nil
 		case "eth_getTransactionReceipt":
 			return map[string]any{
-				"blockNumber": "0xa",
-				"status":      receiptStatus,
+				"blockNumber":     "0xa",
+				"status":          receiptStatus,
+				"transactionHash": sentHash.Hex(),
 				"logs": []map[string]any{{
 					"address":         nftContract.Hex(),
 					"topics":          []string{common.HexToHash("0x1").Hex()},
 					"data":            "0x",
-					"transactionHash": txHash.Hex(),
+					"transactionHash": sentHash.Hex(),
 					"blockNumber":     "0xa",
 					"logIndex":        "0x0",
 				}},
@@ -653,8 +653,8 @@ func TestClientMintAndRevertClassification(t *testing.T) {
 	if err != nil {
 		t.Fatalf("mint: %v", err)
 	}
-	if tokenID.Cmp(bigI(7)) != 0 || gotHash != txHash {
-		t.Fatalf("got (tokenID=%s, hash=%s), want (7, %s)", tokenID, gotHash.Hex(), txHash.Hex())
+	if tokenID.Cmp(bigI(7)) != 0 || gotHash != sentHash {
+		t.Fatalf("got (tokenID=%s, hash=%s), want (7, %s)", tokenID, gotHash.Hex(), sentHash.Hex())
 	}
 	if decodedTx.GasPrice().Sign() != 0 || decodedTx.Nonce() != 3 {
 		t.Fatalf("tx gasPrice=%s nonce=%d, want 0 and 3", decodedTx.GasPrice(), decodedTx.Nonce())
