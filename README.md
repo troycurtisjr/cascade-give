@@ -24,24 +24,37 @@ This is a simple microservice that can help organizations manage matching fund d
 - Donors should have their own Ethereum addresses, with existing balances of the right token, in order to donate to campaigns
   - The microservice is used to discover active campaigns to contribute to, and will return to donors the necessary set of transactions that their wallet must sign and broadcast to complete the donation
 
-There is a fair bit of scaffolding code which does a lot of the marshalling between data representation, connecting between routes, and mocks for testing. While important, it is mechanical and largely generated. 
+There is a fair bit of scaffolding code which does a lot of the marshalling between data representation, connecting between routes, and mocks for testing. While important, it is mechanical and largely generated. Here are the highlights of the true core of the functionality:
 
-Here are the highlights of the true core of the functionality:
-
-- contracts/*.sol
-  - These are the Solidity files that implement the on-chain contracts that are the purpose of this service
-- backend/internal/db/migrations/001_init.sql
+- `contracts/*.sol`
+  - These are the Solidity files that implement the on-chain contracts that are the central purpose of this service
+- `backend/internal/db/migrations/001_init.sql`
   - This sql file defines all the database tables, to give the full picture of the underlying data models
-- backend/internal/server/openapi.yaml
+- `backend/internal/server/openapi.yaml`
   - This is the OpenAPI spec for the microservice API. It contains the complete API structure and documentation.
-- backend/internal/eth/{rpc.go,signer.go}
+- `backend/internal/eth/{rpc.go,signer.go}`
   - These are the core Ethereum interaction modules. `Client.Transact()` has the full transaction interaction life cycle. Packing, signing, sending over RPC, and waiting for the receipts.
+- `backend/internal/app/app.go`
+  - `CreateOrganization()`
+    - Creates a new organization in the database, generating an API Token for write operations and a dedicated Ethereum address.
+  - `CreateCampaign()`
+    - Deploys the campaign contracts, and registers it with the database
+  - `BuildMatchingTx()`
+    - Builds the transactions that a matching donor needs to sign to register as a matching donor
+  - `BuildDonateTx()`
+    - Builds the transaction that a direct donor needs to sign to donate to the campaign
+- `backend/internal/monitor/monitor.go`
+  - Polls the blocks on chain looking for events from registered campaigns.
+    - Records observed Matching Donors and Donors for the campaign (`scanCampaign()`)
+    - Settles all the matching donors and mints NFTs once the campaign ends (`settleIfDue`)
+- `backend/internal/monitor/minter.go`
+  - Implements the NFT minting logic for each matching donor settlement. 
 
 ## Development
 
 This project uses `mise` to make installing cli requirements and running tasks easier. To get started, ensure [mise is installed](https://mise.jdx.dev/installing-mise.html) and then run:
 
-```shell
+```bash
 > mise install
 > mise build
 
@@ -53,7 +66,7 @@ This project uses `mise` to make installing cli requirements and running tasks e
 
 For a full local simulation a docker-compose file is provided. This launches a private local blockchain instance using Besu, a local postgres database, and a container running the microservice. 
 
-```shell
+```bash
 > docker-compose up
 ```
 
@@ -61,6 +74,8 @@ The API will be available at http://localhost:8080, with a useful API UI at http
 
 To shutdown the local simulation and clean up resources, run:
 
-```shell
+```bash
 > docker-compose down -v
 ```
+
+There is an full worked campaign example with API and on-chain calls available in [simulation-flow.md](./simulation-flow.md).
