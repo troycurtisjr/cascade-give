@@ -24,6 +24,19 @@ This is a simple microservice that can help organizations manage matching fund d
 - Donors should have their own Ethereum addresses, with existing balances of the right token, in order to donate to campaigns
   - The microservice is used to discover active campaigns to contribute to, and will return to donors the necessary set of transactions that their wallet must sign and broadcast to complete the donation
 
+There is a fair bit of scaffolding code which does a lot of the marshalling between data representation, connecting between routes, and mocks for testing. While important, it is mechanical and largely generated. 
+
+Here are the highlights of the true core of the functionality:
+
+- contracts/*.sol
+  - These are the Solidity files that implement the on-chain contracts that are the purpose of this service
+- backend/internal/db/migrations/001_init.sql
+  - This sql file defines all the database tables, to give the full picture of the underlying data models
+- backend/internal/server/openapi.yaml
+  - This is the OpenAPI spec for the microservice API. It contains the complete API structure and documentation.
+- backend/internal/eth/{rpc.go,signer.go}
+  - These are the core Ethereum interaction modules. `Client.Transact()` has the full transaction interaction life cycle. Packing, signing, sending over RPC, and waiting for the receipts.
+
 ## Development
 
 This project uses `mise` to make installing cli requirements and running tasks easier. To get started, ensure [mise is installed](https://mise.jdx.dev/installing-mise.html) and then run:
@@ -45,3 +58,9 @@ For a full local simulation a docker-compose file is provided. This launches a p
 ```
 
 The API will be available at http://localhost:8080, with a useful API UI at http://localhost:8080/ui.
+
+To shutdown the local simulation and clean up resources, run:
+
+```shell
+> docker-compose down -v
+```

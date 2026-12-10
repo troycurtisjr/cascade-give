@@ -29,7 +29,7 @@ func main() {
 	defer stop()
 
 	databaseURL := getEnv("DATABASE_URL", "postgres://postgres:postgres@localhost:5432/cascade_give?sslmode=disable")
-	rpcURL := getEnv("RPC_URL", "http://localhost:8545")
+	rpcURL := getEnv("ETH_RPC_URL", "http://localhost:8545")
 	listenAddr := getEnv("LISTEN_ADDR", ":8080")
 	pollInterval := getEnvDuration("POLL_INTERVAL", 2*time.Second)
 	logBatchSize := getEnvUint64("LOG_BATCH_SIZE", 500)
