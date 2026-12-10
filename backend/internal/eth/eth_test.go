@@ -121,8 +121,6 @@ func newReadPrimitiveMock(t *testing.T) *mockRPCCaller {
 				return "0x7", nil
 			}
 			return "0x0", nil
-		case "eth_estimateGas":
-			return "0x15f90", nil // 90000
 		case "eth_call":
 			return "0x0000000000000000000000001111111111111111111111111111111111111111", nil
 		case "eth_getLogs":
@@ -146,8 +144,7 @@ func newReadPrimitiveMock(t *testing.T) *mockRPCCaller {
 
 func TestClient_ChainID(t *testing.T) {
 	ctx := context.Background()
-	mock := newReadPrimitiveMock(t)
-	client := eth.NewClient(mock)
+	client := eth.NewClient(newReadPrimitiveMock(t), nil)
 
 	chainID, err := client.ChainID(ctx)
 	if err != nil {
@@ -160,8 +157,7 @@ func TestClient_ChainID(t *testing.T) {
 
 func TestClient_LatestBlockHeader(t *testing.T) {
 	ctx := context.Background()
-	mock := newReadPrimitiveMock(t)
-	client := eth.NewClient(mock)
+	client := eth.NewClient(newReadPrimitiveMock(t), nil)
 
 	header, err := client.LatestBlockHeader(ctx)
 	if err != nil {
@@ -176,8 +172,7 @@ func TestClient_EnsureContractDeployed(t *testing.T) {
 	ctx := context.Background()
 	deployedAddr := common.HexToAddress("0x1111111111111111111111111111111111111111")
 	emptyAddr := common.HexToAddress("0x2222222222222222222222222222222222222222")
-	mock := newReadPrimitiveMock(t)
-	client := eth.NewClient(mock)
+	client := eth.NewClient(newReadPrimitiveMock(t), nil)
 
 	if err := client.EnsureContractDeployed(ctx, deployedAddr); err != nil {
 		t.Fatalf("EnsureContractDeployed(deployed): %v", err)
@@ -190,8 +185,7 @@ func TestClient_EnsureContractDeployed(t *testing.T) {
 func TestClient_PendingNonceAt(t *testing.T) {
 	ctx := context.Background()
 	senderAddr := common.HexToAddress("0x3333333333333333333333333333333333333333")
-	mock := newReadPrimitiveMock(t)
-	client := eth.NewClient(mock)
+	client := eth.NewClient(newReadPrimitiveMock(t), nil)
 
 	nonce, err := client.PendingNonceAt(ctx, senderAddr)
 	if err != nil {
@@ -202,31 +196,10 @@ func TestClient_PendingNonceAt(t *testing.T) {
 	}
 }
 
-func TestClient_EstimateGas(t *testing.T) {
-	ctx := context.Background()
-	deployedAddr := common.HexToAddress("0x1111111111111111111111111111111111111111")
-	senderAddr := common.HexToAddress("0x3333333333333333333333333333333333333333")
-	mock := newReadPrimitiveMock(t)
-	client := eth.NewClient(mock)
-
-	gas, err := client.EstimateGas(ctx, eth.CallMsg{
-		From: senderAddr,
-		To:   &deployedAddr,
-		Data: []byte{0xde, 0xad, 0xbe, 0xef},
-	})
-	if err != nil {
-		t.Fatalf("EstimateGas: %v", err)
-	}
-	if gas != 90_000 {
-		t.Fatalf("EstimateGas = %d, want 90000", gas)
-	}
-}
-
 func TestClient_CallContract(t *testing.T) {
 	ctx := context.Background()
 	deployedAddr := common.HexToAddress("0x1111111111111111111111111111111111111111")
-	mock := newReadPrimitiveMock(t)
-	client := eth.NewClient(mock)
+	client := eth.NewClient(newReadPrimitiveMock(t), nil)
 
 	out, err := client.CallContract(ctx, deployedAddr, []byte{0x01, 0x02, 0x03, 0x04})
 	if err != nil {
@@ -242,8 +215,7 @@ func TestClient_FilterLogs(t *testing.T) {
 	deployedAddr := common.HexToAddress("0x1111111111111111111111111111111111111111")
 	topic0 := common.HexToHash("0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
 	txHash := common.HexToHash("0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
-	mock := newReadPrimitiveMock(t)
-	client := eth.NewClient(mock)
+	client := eth.NewClient(newReadPrimitiveMock(t), nil)
 
 	logs, err := client.FilterLogs(ctx, []common.Address{deployedAddr}, 5, 15, [][]common.Hash{{topic0}})
 	if err != nil {
@@ -257,52 +229,46 @@ func TestClient_FilterLogs(t *testing.T) {
 	}
 }
 
-func TestRevertClassificationOnEstimateGasAndCallContract(t *testing.T) {
+func TestRevertClassificationOnCallContract(t *testing.T) {
 	ctx := context.Background()
 	target := common.HexToAddress("0x4444444444444444444444444444444444444444")
 	customErrPayload := hexutil.MustDecode("0xdeadc0de00000000000000000000000000000000000000000000000000000001")
 
+	var callNum int
 	mock := newMockRPCCaller(func(_ context.Context, method string, _ []any) (any, error) {
-		switch method {
-		case "eth_estimateGas":
+		if method != "eth_call" {
+			return nil, fmt.Errorf("unexpected method %s", method)
+		}
+		callNum++
+		if callNum == 1 {
 			return nil, &mockRPCDataError{
 				code: 3,
 				msg:  "execution reverted",
 				data: hexutil.Encode(customErrPayload),
 			}
-		case "eth_call":
-			// Besu-style -32000 nested error data
-			return nil, &mockRPCDataError{
-				code: -32000,
-				msg:  "Execution reverted",
-				data: map[string]any{"data": hexutil.Encode(customErrPayload)},
-			}
-		default:
-			return nil, fmt.Errorf("unexpected method %s", method)
+		}
+		return nil, &mockRPCDataError{
+			code: -32000,
+			msg:  "Execution reverted",
+			data: map[string]any{"data": hexutil.Encode(customErrPayload)},
 		}
 	})
 
 	var decodedInput []byte
-	client := eth.NewClient(mock, eth.WithRevertDecoder(func(data []byte) error {
+	client := eth.NewClient(mock, func(data []byte) error {
 		decodedInput = bytes.Clone(data)
 		return fmt.Errorf("%w: CampaignEnded()", domain.ErrExecutionReverted)
-	}))
+	})
 
-	_, err := client.EstimateGas(ctx, eth.CallMsg{To: &target, Data: []byte{0xaa}})
-	if !errors.Is(err, domain.ErrExecutionReverted) || !strings.Contains(err.Error(), "CampaignEnded()") {
-		t.Fatalf("EstimateGas revert err = %v, want ErrExecutionReverted with CampaignEnded()", err)
-	}
-	if !bytes.Equal(decodedInput, customErrPayload) {
-		t.Fatalf("decoder got %x, want %x", decodedInput, customErrPayload)
-	}
-
-	decodedInput = nil
-	_, err = client.CallContract(ctx, target, []byte{0xbb})
-	if !errors.Is(err, domain.ErrExecutionReverted) || !strings.Contains(err.Error(), "CampaignEnded()") {
-		t.Fatalf("CallContract revert err = %v, want ErrExecutionReverted with CampaignEnded()", err)
-	}
-	if !bytes.Equal(decodedInput, customErrPayload) {
-		t.Fatalf("decoder got %x, want %x", decodedInput, customErrPayload)
+	for i := range 2 {
+		decodedInput = nil
+		_, err := client.CallContract(ctx, target, []byte{0xaa})
+		if !errors.Is(err, domain.ErrExecutionReverted) || !strings.Contains(err.Error(), "CampaignEnded()") {
+			t.Fatalf("call %d revert err = %v, want ErrExecutionReverted with CampaignEnded()", i, err)
+		}
+		if !bytes.Equal(decodedInput, customErrPayload) {
+			t.Fatalf("call %d decoder got %x, want %x", i, decodedInput, customErrPayload)
+		}
 	}
 }
 
@@ -342,12 +308,13 @@ func decodeRawTx(t *testing.T, rawHex string) *types.Transaction {
 	return tx
 }
 
-func TestSendTransaction_SignsEIP155ZeroGasAndReleasesLockBeforePolling(t *testing.T) {
+func TestTransact_SignsEIP155ZeroGasAndReleasesLockBeforePolling(t *testing.T) {
 	ctx := context.Background()
 	key, err := crypto.GenerateKey()
 	if err != nil {
 		t.Fatalf("GenerateKey: %v", err)
 	}
+	keyHex := hex.EncodeToString(crypto.FromECDSA(key))
 	from := crypto.PubkeyToAddress(key.PublicKey)
 	to := common.HexToAddress("0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
 
@@ -366,17 +333,14 @@ func TestSendTransaction_SignsEIP155ZeroGasAndReleasesLockBeforePolling(t *testi
 		case "eth_getTransactionCount":
 			mu.Lock()
 			nonceCalls++
-			n := nonceCalls - 1 // 0-based
+			n := nonceCalls - 1
 			mu.Unlock()
 			return hexutil.EncodeUint64(uint64(n)), nil
-		case "eth_estimateGas":
-			return "0x5208", nil // 21000
 		case "eth_sendRawTransaction":
 			mu.Lock()
 			sendCalls++
 			mu.Unlock()
-			raw := args[0].(string)
-			tx := decodeRawTx(t, raw)
+			tx := decodeRawTx(t, args[0].(string))
 			return tx.Hash().Hex(), nil
 		case "eth_getTransactionReceipt":
 			mu.Lock()
@@ -387,54 +351,42 @@ func TestSendTransaction_SignsEIP155ZeroGasAndReleasesLockBeforePolling(t *testi
 				close(firstReceipt)
 				<-releaseFirst
 			}
-			// return mined success receipt
 			txHash := args[0].(common.Hash)
 			return map[string]any{
-				"transactionHash":   txHash.Hex(),
-				"transactionIndex":  "0x0",
-				"blockHash":         common.HexToHash("0x01").Hex(),
-				"blockNumber":       "0x10",
-				"cumulativeGasUsed": "0x5208",
-				"gasUsed":           "0x5208",
-				"status":            "0x1",
-				"logs":              []any{},
+				"transactionHash": txHash.Hex(),
+				"blockHash":       common.HexToHash("0x01").Hex(),
+				"blockNumber":     "0x10",
+				"gasUsed":         "0x5208",
+				"status":          "0x1",
+				"logs":            []any{},
 			}, nil
-		case "eth_getTransactionByHash":
-			return nil, nil
 		default:
 			return nil, fmt.Errorf("unexpected method %s", method)
 		}
 	})
 
-	client := eth.NewClient(mock, eth.WithReceiptPollInterval(5*time.Millisecond), eth.WithReceiptTimeout(2*time.Second))
+	client := eth.NewClient(mock, nil)
 
-	// First tx: will block in receipt polling until we release it.
-	type result struct {
-		receipt *types.Receipt
-		err     error
-	}
-	res1 := make(chan result, 1)
+	errCh1 := make(chan error, 1)
 	go func() {
-		r, err := client.Transact(ctx, hex.EncodeToString(crypto.FromECDSA(key)), eth.TxRequest{
+		_, err := client.Transact(ctx, keyHex, eth.TxRequest{
 			To:   &to,
 			Data: []byte{0x01},
 		})
-		res1 <- result{receipt: r, err: err}
+		errCh1 <- err
 	}()
 
-	<-firstReceipt // first tx is polling receipt (nonce lock should already be released)
+	<-firstReceipt
 
-	// Second tx should be able to proceed while first is polling.
-	res2 := make(chan result, 1)
+	errCh2 := make(chan error, 1)
 	go func() {
-		r, err := client.Transact(ctx, hex.EncodeToString(crypto.FromECDSA(key)), eth.TxRequest{
+		_, err := client.Transact(ctx, keyHex, eth.TxRequest{
 			To:   &to,
 			Data: []byte{0x02},
 		})
-		res2 <- result{receipt: r, err: err}
+		errCh2 <- err
 	}()
 
-	// Wait for second send to happen (it must not be blocked by first receipt polling).
 	deadline := time.After(2 * time.Second)
 	for {
 		mu.Lock()
@@ -452,18 +404,13 @@ func TestSendTransaction_SignsEIP155ZeroGasAndReleasesLockBeforePolling(t *testi
 
 	close(releaseFirst)
 
-	r1 := <-res1
-	r2 := <-res2
-	if r1.err != nil {
-		t.Fatalf("tx1: %v", r1.err)
+	if err := <-errCh1; err != nil {
+		t.Fatalf("tx1: %v", err)
 	}
-	if r2.err != nil {
-		t.Fatalf("tx2: %v", r2.err)
+	if err := <-errCh2; err != nil {
+		t.Fatalf("tx2: %v", err)
 	}
-	_ = r1.receipt
-	_ = r2.receipt
 
-	// Verify sent raw txs were signed by expected sender, EIP155 chain 1337, gasPrice 0, sequential nonces.
 	calls := mock.Calls()
 	var raws []string
 	for _, c := range calls {
@@ -487,6 +434,9 @@ func TestSendTransaction_SignsEIP155ZeroGasAndReleasesLockBeforePolling(t *testi
 		if tx.GasPrice().Sign() != 0 {
 			t.Fatalf("tx %d gasPrice = %s, want 0", i, tx.GasPrice())
 		}
+		if tx.Gas() != 500_000 {
+			t.Fatalf("tx %d gas = %d, want 500000", i, tx.Gas())
+		}
 		if tx.Nonce() != uint64(i) {
 			t.Fatalf("tx %d nonce = %d, want %d", i, tx.Nonce(), i)
 		}
@@ -501,52 +451,27 @@ func TestSendTransaction_SignsEIP155ZeroGasAndReleasesLockBeforePolling(t *testi
 			t.Fatalf("tx %d chainId = %s, want 1337", i, tx.ChainId())
 		}
 	}
-	// ensure we actually observed receipt polling before second send (race guard)
-	mu.Lock()
-	rc := receiptCalls
-	mu.Unlock()
-	if rc < 1 {
-		t.Fatalf("expected receipt polling")
-	}
 }
 
 func TestWaitMined_RevertedReceiptClassifiesExecutionReverted(t *testing.T) {
 	ctx := context.Background()
 	txHash := common.HexToHash("0xdeadbeef")
-	from := common.HexToAddress("0x1111111111111111111111111111111111111111")
-	to := common.HexToAddress("0x2222222222222222222222222222222222222222")
-	revertData := hexutil.MustDecode("0x08c379a0" + strings.Repeat("0", 128)) // Error(string) selector-ish minimal
 
-	mock := newMockRPCCaller(func(_ context.Context, method string, args []any) (any, error) {
-		switch method {
-		case "eth_getTransactionReceipt":
-			return map[string]any{
-				"transactionHash":   txHash.Hex(),
-				"transactionIndex":  "0x0",
-				"blockHash":         common.HexToHash("0x01").Hex(),
-				"blockNumber":       "0x10",
-				"status":            "0x0",
-				"gasUsed":           "0x5208",
-				"cumulativeGasUsed": "0x5208",
-				"logs":              []any{},
-			}, nil
-		case "eth_getTransactionByHash":
-			return map[string]any{
-				"from":  from.Hex(),
-				"to":    to.Hex(),
-				"input": "0xabcdef",
-				"gas":   "0x5208",
-				"value": "0x0",
-			}, nil
-		case "eth_call":
-			// replay reverts
-			return nil, &mockRPCDataError{code: 3, msg: "execution reverted", data: hexutil.Encode(revertData)}
-		default:
+	mock := newMockRPCCaller(func(_ context.Context, method string, _ []any) (any, error) {
+		if method != "eth_getTransactionReceipt" {
 			return nil, fmt.Errorf("unexpected method %s", method)
 		}
+		return map[string]any{
+			"transactionHash": txHash.Hex(),
+			"blockHash":       common.HexToHash("0x01").Hex(),
+			"blockNumber":     "0x10",
+			"status":          "0x0",
+			"gasUsed":         "0x5208",
+			"logs":            []any{},
+		}, nil
 	})
 
-	client := eth.NewClient(mock, eth.WithReceiptPollInterval(1*time.Millisecond), eth.WithReceiptTimeout(2*time.Second))
+	client := eth.NewClient(mock, nil)
 	receipt, err := client.WaitMined(ctx, txHash)
 	if receipt == nil {
 		t.Fatalf("expected receipt")
@@ -564,7 +489,7 @@ func TestBuildTokenCallTxs_InsufficientAllowanceReturnsApproveThenCall(t *testin
 	amount := big.NewInt(1000)
 	callData := []byte{0xde, 0xad, 0xbe, 0xef}
 
-	mock := newMockRPCCaller(func(_ context.Context, method string, args []any) (any, error) {
+	mock := newMockRPCCaller(func(_ context.Context, method string, _ []any) (any, error) {
 		switch method {
 		case "eth_getCode":
 			return "0x6000", nil
@@ -573,22 +498,13 @@ func TestBuildTokenCallTxs_InsufficientAllowanceReturnsApproveThenCall(t *testin
 		case "eth_getTransactionCount":
 			return "0x7", nil
 		case "eth_call":
-			// allowance returns 100 (<1000)
 			return "0x" + common.Bytes2Hex(common.LeftPadBytes(big.NewInt(100).Bytes(), 32)), nil
-		case "eth_estimateGas":
-			// only approve estimate should be requested; call estimation would fail pre-approval
-			callArg := args[0].(map[string]any)
-			data := fmt.Sprint(callArg["data"])
-			if !strings.HasPrefix(strings.ToLower(data), "0x095ea7b3") {
-				return nil, fmt.Errorf("unexpected estimateGas data %s", data)
-			}
-			return "0x186a0", nil // 100000
 		default:
 			return nil, fmt.Errorf("unexpected method %s", method)
 		}
 	})
 
-	client := eth.NewClient(mock, eth.WithApproveGasLimit(65000), eth.WithTokenCallGasLimit(250000))
+	client := eth.NewClient(mock, nil)
 	txs, err := client.BuildTokenCallTxs(ctx, eth.TokenCallTxParams{
 		From:             from,
 		TokenAddress:     token,
@@ -603,12 +519,8 @@ func TestBuildTokenCallTxs_InsufficientAllowanceReturnsApproveThenCall(t *testin
 	if len(txs) != 2 {
 		t.Fatalf("len(txs) = %d, want 2", len(txs))
 	}
-	// Tx 0: approve
-	if txs[0].To != token {
-		t.Fatalf("tx0 to = %s, want token %s", txs[0].To.Hex(), token.Hex())
-	}
-	if txs[0].Nonce != 7 {
-		t.Fatalf("tx0 nonce = %d, want 7", txs[0].Nonce)
+	if txs[0].To != token || txs[0].Nonce != 7 || txs[0].GasLimit != 100_000 {
+		t.Fatalf("unexpected tx0: %+v", txs[0])
 	}
 	if txs[0].GasPrice.Sign() != 0 || txs[0].Value.Sign() != 0 {
 		t.Fatalf("tx0 gasPrice/value not zero")
@@ -616,25 +528,16 @@ func TestBuildTokenCallTxs_InsufficientAllowanceReturnsApproveThenCall(t *testin
 	if txs[0].ChainID.Cmp(big.NewInt(1337)) != 0 {
 		t.Fatalf("tx0 chainId=%s", txs[0].ChainID)
 	}
-	wantApprove, _ := eth.PackERC20Approve(target, amount)
+	wantApprove := append([]byte{0x09, 0x5e, 0xa7, 0xb3}, common.LeftPadBytes(target.Bytes(), 32)...)
+	wantApprove = append(wantApprove, common.LeftPadBytes(amount.Bytes(), 32)...)
 	if !bytes.Equal(txs[0].Data, wantApprove) {
-		t.Fatalf("tx0 data mismatch")
+		t.Fatalf("tx0 data = %x, want %x", txs[0].Data, wantApprove)
 	}
-	if txs[0].GasLimit == 0 {
-		t.Fatalf("tx0 gaslimit 0")
-	}
-	// Tx 1: call
-	if txs[1].To != target {
-		t.Fatalf("tx1 to = %s, want target %s", txs[1].To.Hex(), target.Hex())
-	}
-	if txs[1].Nonce != 8 {
-		t.Fatalf("tx1 nonce = %d, want 8", txs[1].Nonce)
+	if txs[1].To != target || txs[1].Nonce != 8 || txs[1].GasLimit != 250_000 {
+		t.Fatalf("unexpected tx1: %+v", txs[1])
 	}
 	if !bytes.Equal(txs[1].Data, callData) {
 		t.Fatalf("tx1 calldata mismatch")
-	}
-	if txs[1].GasLimit != 250000 {
-		t.Fatalf("tx1 gasLimit = %d, want 250000", txs[1].GasLimit)
 	}
 }
 
@@ -646,7 +549,7 @@ func TestBuildTokenCallTxs_SufficientAllowanceReturnsSingleCall(t *testing.T) {
 	amount := big.NewInt(1000)
 	callData := []byte{0xca, 0xfe}
 
-	mock := newMockRPCCaller(func(_ context.Context, method string, args []any) (any, error) {
+	mock := newMockRPCCaller(func(_ context.Context, method string, _ []any) (any, error) {
 		switch method {
 		case "eth_getCode":
 			return "0x6000", nil
@@ -655,24 +558,13 @@ func TestBuildTokenCallTxs_SufficientAllowanceReturnsSingleCall(t *testing.T) {
 		case "eth_getTransactionCount":
 			return "0x9", nil
 		case "eth_call":
-			// allowance returns 5000 (>=1000)
 			return "0x" + common.Bytes2Hex(common.LeftPadBytes(big.NewInt(5000).Bytes(), 32)), nil
-		case "eth_estimateGas":
-			callArg := args[0].(map[string]any)
-			data := fmt.Sprint(callArg["data"])
-			if data != "0xcafe" && data != "0xCAFE" {
-				// hexutil.Bytes marshals as 0xcafe
-				if !strings.EqualFold(data, "0xcafe") {
-					return nil, fmt.Errorf("unexpected estimateGas data %s", data)
-				}
-			}
-			return "0x5208", nil // 21000
 		default:
 			return nil, fmt.Errorf("unexpected method %s", method)
 		}
 	})
 
-	client := eth.NewClient(mock)
+	client := eth.NewClient(mock, nil)
 	txs, err := client.BuildTokenCallTxs(ctx, eth.TokenCallTxParams{
 		From:             from,
 		TokenAddress:     token,
@@ -688,7 +580,7 @@ func TestBuildTokenCallTxs_SufficientAllowanceReturnsSingleCall(t *testing.T) {
 		t.Fatalf("len(txs) = %d, want 1", len(txs))
 	}
 	tx := txs[0]
-	if tx.To != target || tx.Nonce != 9 {
+	if tx.To != target || tx.Nonce != 9 || tx.GasLimit != 250_000 {
 		t.Fatalf("unexpected tx: %+v", tx)
 	}
 	if tx.GasPrice.Sign() != 0 || tx.Value.Sign() != 0 {
@@ -696,41 +588,6 @@ func TestBuildTokenCallTxs_SufficientAllowanceReturnsSingleCall(t *testing.T) {
 	}
 	if !bytes.Equal(tx.Data, callData) {
 		t.Fatalf("calldata mismatch")
-	}
-	// 21000 + 20% headroom = 25200
-	if tx.GasLimit != 25200 {
-		t.Fatalf("gasLimit = %d, want 25200", tx.GasLimit)
-	}
-}
-
-func TestBuildTokenCallTxs_EstimateRevertSurfacesExecutionReverted(t *testing.T) {
-	ctx := context.Background()
-	from := common.HexToAddress("0x1111111111111111111111111111111111111111")
-	token := common.HexToAddress("0x2222222222222222222222222222222222222222")
-	target := common.HexToAddress("0x3333333333333333333333333333333333333333")
-	mock := newMockRPCCaller(func(_ context.Context, method string, _ []any) (any, error) {
-		switch method {
-		case "eth_getCode":
-			return "0x6000", nil
-		case "eth_chainId":
-			return "0x539", nil
-		case "eth_getTransactionCount":
-			return "0x1", nil
-		case "eth_call":
-			return "0x" + common.Bytes2Hex(common.LeftPadBytes(big.NewInt(9999).Bytes(), 32)), nil
-		case "eth_estimateGas":
-			return nil, &mockRPCDataError{code: 3, msg: "execution reverted", data: "0x08c379a0"}
-		default:
-			return nil, fmt.Errorf("unexpected method %s", method)
-		}
-	})
-	client := eth.NewClient(mock)
-	_, err := client.BuildTokenCallTxs(ctx, eth.TokenCallTxParams{
-		From: from, TokenAddress: token, SpenderAndTarget: target,
-		Amount: big.NewInt(1), CallData: []byte{0x01}, CallDescription: "x",
-	})
-	if !errors.Is(err, domain.ErrExecutionReverted) {
-		t.Fatalf("err = %v, want ErrExecutionReverted", err)
 	}
 }
 
@@ -751,7 +608,7 @@ func TestBuildTokenCallTxs_ContractNotFound(t *testing.T) {
 			return nil, fmt.Errorf("unexpected method %s", method)
 		}
 	})
-	client := eth.NewClient(mock)
+	client := eth.NewClient(mock, nil)
 	_, err := client.BuildTokenCallTxs(ctx, eth.TokenCallTxParams{
 		From: from, TokenAddress: token, SpenderAndTarget: target,
 		Amount: big.NewInt(1), CallData: []byte{0x01}, CallDescription: "x",

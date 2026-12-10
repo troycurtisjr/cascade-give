@@ -489,8 +489,6 @@ func TestBuildMatchingTxHappyPath(t *testing.T) {
 				return "0x0000000000000000000000000000000000000000000000000000000000000064", nil // 100
 			}
 			return "0x", nil
-		case "eth_estimateGas":
-			return hexutil.Uint64(150000), nil
 		default:
 			return nil, fmt.Errorf("unexpected method %s", method)
 		}
@@ -542,8 +540,6 @@ func TestBuildMatchingTxInsufficientAllowance(t *testing.T) {
 				return "0x0000000000000000000000000000000000000000000000000000000000000014", nil // 20 < 100
 			}
 			return "0x", nil
-		case "eth_estimateGas":
-			return hexutil.Uint64(100000), nil
 		default:
 			return nil, fmt.Errorf("unexpected method %s", method)
 		}
@@ -584,8 +580,6 @@ func TestBuildDonateTxHappyPath(t *testing.T) {
 			return hexutil.Uint64(1), nil
 		case "eth_call":
 			return "0x0000000000000000000000000000000000000000000000000000000000000064", nil // sufficient allowance
-		case "eth_estimateGas":
-			return hexutil.Uint64(200000), nil
 		default:
 			return nil, fmt.Errorf("unexpected method %s", method)
 		}
@@ -599,7 +593,7 @@ func TestBuildDonateTxHappyPath(t *testing.T) {
 	if len(txs) != 1 {
 		t.Fatalf("expected 1 tx, got %d", len(txs))
 	}
-	if txs[0].Data == nil || len(txs[0].Data) == 0 {
+	if len(txs[0].Data) == 0 {
 		t.Fatal("expected non-empty call data")
 	}
 }

@@ -2,12 +2,9 @@ package monitor
 
 import (
 	"context"
-	"crypto/ecdsa"
 	"fmt"
-	"strings"
 
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/crypto"
 
 	"github.com/troycurtisjr/cascade-give/internal/domain"
 )
@@ -24,10 +21,7 @@ func NewSettler(chain Chain, store domain.Store) *Settler {
 	return &Settler{chain: chain, store: store}
 }
 
-// SettleCampaign checks whether the campaign has caught up to head and passed
-// its endTime. If so, it settles every unsettled Matching Donor via
-// settleMatchingDonation, or ends the campaign via endCampaign when there are
-// zero matching donors. Returns a summary of actions taken.
+// SettlementResult summarizes the settlement actions taken for a campaign.
 type SettlementResult struct {
 	SettledMatchingDonors []common.Address
 	EndedCampaign         bool
@@ -56,14 +50,10 @@ func (s *Settler) SettleIfDue(ctx context.Context, campaign *domain.Campaign, he
 	if err != nil {
 		return nil, fmt.Errorf("get organization %s for campaign %s: %w", campaign.OrgID, campaign.ID, err)
 	}
-	key, err := cryptoKey(org.PrivateKeyHex)
-	if err != nil {
-		return nil, fmt.Errorf("decode organization private key: %w", err)
-	}
 
 	if len(unsettled) > 0 {
 		for _, md := range unsettled {
-			if _, err := s.chain.SettleMatchingDonation(ctx, campaign.ContractAddress, md.DonorAddress, org.WalletAddress, key); err != nil {
+			if err := s.chain.SettleMatchingDonation(ctx, campaign.ContractAddress, md.DonorAddress, org.PrivateKeyHex); err != nil {
 				return nil, fmt.Errorf("settle matching donor %s for campaign %s: %w", md.DonorAddress.Hex(), campaign.ID, err)
 			}
 			result.SettledMatchingDonors = append(result.SettledMatchingDonors, md.DonorAddress)
@@ -73,19 +63,10 @@ func (s *Settler) SettleIfDue(ctx context.Context, campaign *domain.Campaign, he
 
 	// No matching donors: end the campaign cleanly if still in progress.
 	if campaign.Status == domain.CampaignStatusInProgress {
-		if _, err := s.chain.EndCampaign(ctx, campaign.ContractAddress, org.WalletAddress, key); err != nil {
+		if err := s.chain.EndCampaign(ctx, campaign.ContractAddress, org.PrivateKeyHex); err != nil {
 			return nil, fmt.Errorf("end campaign %s: %w", campaign.ID, err)
 		}
 		result.EndedCampaign = true
 	}
 	return result, nil
-}
-
-// cryptoKey decodes a hex private key (with or without a "0x" prefix) into an ECDSA private key.
-func cryptoKey(privateKeyHex string) (*ecdsa.PrivateKey, error) {
-	key, err := crypto.HexToECDSA(strings.TrimPrefix(privateKeyHex, "0x"))
-	if err != nil {
-		return nil, fmt.Errorf("hex to ecdsa: %w", err)
-	}
-	return key, nil
 }

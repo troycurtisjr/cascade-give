@@ -49,23 +49,17 @@ func (m *Minter) MintForSettlement(ctx context.Context, campaign *domain.Campaig
 	if err != nil {
 		return nil, fmt.Errorf("get organization %s: %w", campaign.OrgID, err)
 	}
-	key, err := cryptoKey(org.PrivateKeyHex)
-	if err != nil {
-		return nil, fmt.Errorf("decode organization private key: %w", err)
-	}
 
 	attributions := ComputeCascadeAttributions(donations, matchedAmount)
 
 	var mintedNFTs []domain.ImpactNFT
 	for _, attr := range attributions {
 		if _, ok := minted[attr.Donor]; ok {
-			// Already recorded (and not burned) for this matching donor; skip to
-			// avoid duplicate minting. Safe to retry after restart.
 			continue
 		}
 		tokenID, txHash, err := m.chain.MintImpactNFT(ctx,
 			campaign.NFTContractAddress,
-			attr.Donor, matchingDonor, org.WalletAddress, key, attr.ImpactAmount,
+			attr.Donor, matchingDonor, org.PrivateKeyHex, attr.ImpactAmount,
 		)
 		if err != nil {
 			return mintedNFTs, fmt.Errorf("mint impact NFT for donor %s matching donor %s campaign %s: %w",
@@ -94,10 +88,7 @@ func (m *Minter) MintForSettlement(ctx context.Context, campaign *domain.Campaig
 func nonBurnedByDonor(nfts []domain.ImpactNFT, matchingDonor common.Address) map[common.Address]struct{} {
 	out := make(map[common.Address]struct{}, len(nfts))
 	for _, nft := range nfts {
-		if nft.Burned {
-			continue
-		}
-		if nft.MatchingDonorAddress == matchingDonor {
+		if !nft.Burned && nft.MatchingDonorAddress == matchingDonor {
 			out[nft.DonorAddress] = struct{}{}
 		}
 	}

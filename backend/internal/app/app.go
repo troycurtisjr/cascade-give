@@ -25,19 +25,18 @@ const tokenBytes = 32
 
 // Service implements domain.Service by bridging contracts, eth, db, and monitor.
 type Service struct {
-	store  domain.Store
-	codec  domain.ContractCodec
-	eth    *eth.Client
-	chain  monitor.Chain
+	store domain.Store
+	codec domain.ContractCodec
+	eth   *eth.Client
+	chain monitor.Chain
 }
 
-// New constructs a Service backed by store, codec, and an RPC caller. The same
-// RPC caller is shared between the eth.Client (service operations such as
-// deploying campaigns and building unsigned txs) and the monitor.Client
-// (monitor chain operations such as settlement and Impact NFT minting).
+// New constructs a Service backed by store, codec, and an RPC caller. A single
+// eth.Client is shared between HTTP service operations and the chain monitor so
+// per-address nonce locking is unified across all Organization transactions.
 func New(store domain.Store, codec domain.ContractCodec, rpc eth.RPCCaller) *Service {
-	ethClient := eth.NewClient(rpc, eth.WithRevertDecoder(codec.DecodeRevert))
-	chainClient := monitor.NewClient(rpc, codec)
+	ethClient := eth.NewClient(rpc, codec.DecodeRevert)
+	chainClient := monitor.NewClient(ethClient, codec)
 	return &Service{
 		store: store,
 		codec: codec,
@@ -87,11 +86,11 @@ func (s *Service) CreateOrganization(ctx context.Context, input domain.CreateOrg
 	apiTokenHash := hex.EncodeToString(tokenHash[:])
 
 	org := &domain.Organization{
-		Name:           input.Name,
-		Mission:        input.Mission,
-		WalletAddress:  walletAddress,
-		PrivateKeyHex:  privateKeyHex,
-		APITokenHash:   apiTokenHash,
+		Name:          input.Name,
+		Mission:       input.Mission,
+		WalletAddress: walletAddress,
+		PrivateKeyHex: privateKeyHex,
+		APITokenHash:  apiTokenHash,
 	}
 
 	if err := s.store.CreateOrganization(ctx, org); err != nil {

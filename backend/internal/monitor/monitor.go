@@ -13,14 +13,14 @@ import (
 // event logs, settling past-endTime campaigns, and minting Impact NFTs for
 // settled matching donations.
 type Monitor struct {
-	store       domain.Store
-	codec       domain.ContractCodec
-	chain       Chain
-	scanner     *Scanner
-	settler     *Settler
-	minter      *Minter
+	store        domain.Store
+	codec        domain.ContractCodec
+	chain        Chain
+	scanner      *Scanner
+	settler      *Settler
+	minter       *Minter
 	pollInterval time.Duration
-	logger      *slog.Logger
+	logger       *slog.Logger
 }
 
 // NewMonitor constructs a Monitor. The scanner is wired to the minter so that

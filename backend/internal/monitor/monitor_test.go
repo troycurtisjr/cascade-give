@@ -2,8 +2,10 @@ package monitor_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math/big"
 	"sort"
 	"sync"
@@ -11,32 +13,31 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
-	"crypto/ecdsa"
-	"log/slog"
 
 	"github.com/troycurtisjr/cascade-give/internal/domain"
+	"github.com/troycurtisjr/cascade-give/internal/eth"
 	"github.com/troycurtisjr/cascade-give/internal/monitor"
 )
 
 // ---------------- mocks ----------------
 
 type mockStore struct {
-	mu               sync.Mutex
-	campaigns        map[string]*domain.Campaign
-	donations        map[string][]domain.Donation
-	matchingDonors   map[string][]domain.MatchingDonor
-	unsettled        map[string][]domain.MatchingDonor
-	impactNFTs       map[string][]domain.ImpactNFT
-	scanCursor       map[string]uint64
-	ended            map[string]bool
-	recordedSettle   map[string][]domain.MatchingDonor
-	organizations    map[string]*domain.Organization
-	settleFail       bool
-	endFail          bool
-	mintFail         bool
-	mintFailAfter    int // fail after N successful mints, then succeed (for retry test)
-	mintCallCount    int
+	mu             sync.Mutex
+	campaigns      map[string]*domain.Campaign
+	donations      map[string][]domain.Donation
+	matchingDonors map[string][]domain.MatchingDonor
+	unsettled      map[string][]domain.MatchingDonor
+	impactNFTs     map[string][]domain.ImpactNFT
+	scanCursor     map[string]uint64
+	ended          map[string]bool
+	recordedSettle map[string][]domain.MatchingDonor
+	organizations  map[string]*domain.Organization
+	settleFail     bool
+	mintFail       bool
+	mintFailAfter  int
+	mintCallCount  int
 }
 
 func newMockStore() *mockStore {
@@ -54,37 +55,48 @@ func newMockStore() *mockStore {
 }
 
 func (m *mockStore) CreateOrganization(ctx context.Context, org *domain.Organization) error {
-	m.mu.Lock(); defer m.mu.Unlock()
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.organizations[org.ID] = org
 	return nil
 }
 func (m *mockStore) GetOrganization(ctx context.Context, id string) (*domain.Organization, error) {
-	m.mu.Lock(); defer m.mu.Unlock()
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	org, ok := m.organizations[id]
 	if !ok {
 		return nil, domain.ErrNotFound
 	}
 	return org, nil
 }
-func (m *mockStore) GetOrganizationByTokenHash(ctx context.Context, tokenHash string) (*domain.Organization, error) { return nil, domain.ErrNotFound }
-func (m *mockStore) ListOrganizations(ctx context.Context, query string) ([]domain.Organization, error) { return nil, nil }
+func (m *mockStore) GetOrganizationByTokenHash(ctx context.Context, tokenHash string) (*domain.Organization, error) {
+	return nil, domain.ErrNotFound
+}
+func (m *mockStore) ListOrganizations(ctx context.Context, query string) ([]domain.Organization, error) {
+	return nil, nil
+}
 func (m *mockStore) CreateCampaign(ctx context.Context, campaign *domain.Campaign) error {
-	m.mu.Lock(); defer m.mu.Unlock()
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.campaigns[campaign.ID] = campaign
 	m.scanCursor[campaign.ID] = campaign.SeedBlock
 	return nil
 }
 func (m *mockStore) GetCampaign(ctx context.Context, id string) (*domain.Campaign, error) {
-	m.mu.Lock(); defer m.mu.Unlock()
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	c, ok := m.campaigns[id]
 	if !ok {
 		return nil, domain.ErrNotFound
 	}
 	return c, nil
 }
-func (m *mockStore) ListCampaigns(ctx context.Context, filter domain.CampaignFilter) ([]domain.Campaign, error) { return nil, nil }
+func (m *mockStore) ListCampaigns(ctx context.Context, filter domain.CampaignFilter) ([]domain.Campaign, error) {
+	return nil, nil
+}
 func (m *mockStore) ListActiveOrScanPendingCampaigns(ctx context.Context) ([]domain.Campaign, error) {
-	m.mu.Lock(); defer m.mu.Unlock()
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	out := make([]domain.Campaign, 0, len(m.campaigns))
 	for _, c := range m.campaigns {
 		out = append(out, *c)
@@ -93,7 +105,8 @@ func (m *mockStore) ListActiveOrScanPendingCampaigns(ctx context.Context) ([]dom
 	return out, nil
 }
 func (m *mockStore) UpdateCampaignScanCursor(ctx context.Context, campaignID string, lastScannedBlock uint64) error {
-	m.mu.Lock(); defer m.mu.Unlock()
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.scanCursor[campaignID] = lastScannedBlock
 	if c, ok := m.campaigns[campaignID]; ok {
 		c.LastScannedBlock = lastScannedBlock
@@ -101,28 +114,31 @@ func (m *mockStore) UpdateCampaignScanCursor(ctx context.Context, campaignID str
 	return nil
 }
 func (m *mockStore) MarkCampaignEnded(ctx context.Context, campaignID string) error {
-	m.mu.Lock(); defer m.mu.Unlock()
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.ended[campaignID] = true
 	return nil
 }
 func (m *mockStore) RecordDonation(ctx context.Context, donation domain.Donation) error {
-	m.mu.Lock(); defer m.mu.Unlock()
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.donations[donation.CampaignID] = append(m.donations[donation.CampaignID], donation)
 	return nil
 }
 func (m *mockStore) RecordNewMatchingDonor(ctx context.Context, matchingDonor domain.MatchingDonor) error {
-	m.mu.Lock(); defer m.mu.Unlock()
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.matchingDonors[matchingDonor.CampaignID] = append(m.matchingDonors[matchingDonor.CampaignID], matchingDonor)
 	m.unsettled[matchingDonor.CampaignID] = append(m.unsettled[matchingDonor.CampaignID], matchingDonor)
 	return nil
 }
 func (m *mockStore) RecordMatchingSettlement(ctx context.Context, campaignID string, donorAddress common.Address, matchedAmount, refundedAmount *big.Int) error {
-	m.mu.Lock(); defer m.mu.Unlock()
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if m.settleFail {
 		return errors.New("simulated settlement DB failure")
 	}
 	m.recordedSettle[campaignID] = append(m.recordedSettle[campaignID], domain.MatchingDonor{DonorAddress: donorAddress})
-	// Mark this matching donor settled (remove from unsettled).
 	remaining := m.unsettled[campaignID][:0]
 	for _, md := range m.unsettled[campaignID] {
 		if md.DonorAddress != donorAddress {
@@ -133,17 +149,24 @@ func (m *mockStore) RecordMatchingSettlement(ctx context.Context, campaignID str
 	return nil
 }
 func (m *mockStore) ListDonationsByCampaign(ctx context.Context, campaignID string) ([]domain.Donation, error) {
-	m.mu.Lock(); defer m.mu.Unlock()
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	return append([]domain.Donation{}, m.donations[campaignID]...), nil
 }
-func (m *mockStore) ListMatchingDonorsByCampaign(ctx context.Context, campaignID string) ([]domain.MatchingDonor, error) { return nil, nil }
+func (m *mockStore) ListMatchingDonorsByCampaign(ctx context.Context, campaignID string) ([]domain.MatchingDonor, error) {
+	return nil, nil
+}
 func (m *mockStore) ListUnsettledMatchingDonors(ctx context.Context, campaignID string) ([]domain.MatchingDonor, error) {
-	m.mu.Lock(); defer m.mu.Unlock()
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	return append([]domain.MatchingDonor{}, m.unsettled[campaignID]...), nil
 }
-func (m *mockStore) ListDonorImpactSummaries(ctx context.Context, campaignID string) ([]domain.DonorImpactSummary, error) { return nil, nil }
+func (m *mockStore) ListDonorImpactSummaries(ctx context.Context, campaignID string) ([]domain.DonorImpactSummary, error) {
+	return nil, nil
+}
 func (m *mockStore) RecordImpactNFT(ctx context.Context, nft domain.ImpactNFT) error {
-	m.mu.Lock(); defer m.mu.Unlock()
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if m.mintFail && m.mintCallCount >= m.mintFailAfter {
 		m.mintCallCount++
 		return errors.New("simulated mint DB failure")
@@ -153,28 +176,30 @@ func (m *mockStore) RecordImpactNFT(ctx context.Context, nft domain.ImpactNFT) e
 	return nil
 }
 func (m *mockStore) ListImpactNFTsByCampaign(ctx context.Context, campaignID string) ([]domain.ImpactNFT, error) {
-	m.mu.Lock(); defer m.mu.Unlock()
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	return append([]domain.ImpactNFT{}, m.impactNFTs[campaignID]...), nil
 }
-func (m *mockStore) MarkImpactNFTBurned(ctx context.Context, campaignID string, tokenID *big.Int) error { return nil }
+func (m *mockStore) MarkImpactNFTBurned(ctx context.Context, campaignID string, tokenID *big.Int) error {
+	return nil
+}
 
 type mockChain struct {
 	mu            sync.Mutex
 	head          monitor.BlockHeader
 	logsByAddr    map[common.Address][]types.Log
-	codec         domain.ContractCodec
-	nonceByAddr   map[common.Address]uint64
-	codeByAddr    map[common.Address][]byte
 	settleCalls   []common.Address
 	endCalls      []common.Address
 	mintCalls     []mintCall
 	settleFail    bool
 	endFail       bool
 	mintFail      bool
-	mintFailAfter int
 	mintCallCount int
-	mintFailDonor common.Address // if set, mints for this donor fail
-	mintResult    map[string]struct{ tokenID *big.Int; txHash common.Hash }
+	mintFailDonor common.Address
+	mintResult    map[string]struct {
+		tokenID *big.Int
+		txHash  common.Hash
+	}
 }
 
 type mintCall struct {
@@ -184,19 +209,22 @@ type mintCall struct {
 	impactAmount  *big.Int
 }
 
-func newMockChain(head monitor.BlockHeader, codec domain.ContractCodec) *mockChain {
+func newMockChain(head monitor.BlockHeader) *mockChain {
 	return &mockChain{
-		head:        head,
-		logsByAddr:  make(map[common.Address][]types.Log),
-		codec:       codec,
-		nonceByAddr: make(map[common.Address]uint64),
-		codeByAddr:  make(map[common.Address][]byte),
-		mintResult:  make(map[string]struct{ tokenID *big.Int; txHash common.Hash }),
+		head:       head,
+		logsByAddr: make(map[common.Address][]types.Log),
+		mintResult: make(map[string]struct {
+			tokenID *big.Int
+			txHash  common.Hash
+		}),
 	}
 }
-func (c *mockChain) LatestBlockHeader(ctx context.Context) (monitor.BlockHeader, error) { return c.head, nil }
+func (c *mockChain) LatestBlockHeader(ctx context.Context) (monitor.BlockHeader, error) {
+	return c.head, nil
+}
 func (c *mockChain) FilterLogs(ctx context.Context, addresses []common.Address, fromBlock, toBlock uint64, topics [][]common.Hash) ([]types.Log, error) {
-	c.mu.Lock(); defer c.mu.Unlock()
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	addrSet := make(map[common.Address]bool, len(addresses))
 	for _, addr := range addresses {
 		addrSet[addr] = true
@@ -207,41 +235,34 @@ func (c *mockChain) FilterLogs(ctx context.Context, addresses []common.Address, 
 			continue
 		}
 		for _, log := range logs {
-			if log.BlockNumber < fromBlock || log.BlockNumber > toBlock {
-				continue
+			if log.BlockNumber >= fromBlock && log.BlockNumber <= toBlock {
+				out = append(out, log)
 			}
-			out = append(out, log)
 		}
 	}
 	return out, nil
 }
-func (c *mockChain) EnsureContractDeployed(ctx context.Context, addr common.Address) error {
-	c.mu.Lock(); defer c.mu.Unlock()
-	code, ok := c.codeByAddr[addr]
-	if !ok || len(code) == 0 {
-		return domain.ErrContractNotFound
-	}
-	_ = code
-	return nil
-}
-func (c *mockChain) SettleMatchingDonation(ctx context.Context, campaign, matchingDonor, from common.Address, key *ecdsa.PrivateKey) (common.Hash, error) {
-	c.mu.Lock(); defer c.mu.Unlock()
+func (c *mockChain) SettleMatchingDonation(ctx context.Context, campaign, matchingDonor common.Address, privateKeyHex string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.settleFail {
-		return common.Hash{}, errors.New("simulated settle RPC failure")
+		return errors.New("simulated settle RPC failure")
 	}
 	c.settleCalls = append(c.settleCalls, matchingDonor)
-	return common.HexToHash("0xsettle"), nil
+	return nil
 }
-func (c *mockChain) EndCampaign(ctx context.Context, campaign, from common.Address, key *ecdsa.PrivateKey) (common.Hash, error) {
-	c.mu.Lock(); defer c.mu.Unlock()
+func (c *mockChain) EndCampaign(ctx context.Context, campaign common.Address, privateKeyHex string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.endFail {
-		return common.Hash{}, errors.New("simulated endCampaign RPC failure")
+		return errors.New("simulated endCampaign RPC failure")
 	}
 	c.endCalls = append(c.endCalls, campaign)
-	return common.HexToHash("0xend"), nil
+	return nil
 }
-func (c *mockChain) MintImpactNFT(ctx context.Context, nft, donor, matchingDonor, from common.Address, key *ecdsa.PrivateKey, impactAmount *big.Int) (*big.Int, common.Hash, error) {
-	c.mu.Lock(); defer c.mu.Unlock()
+func (c *mockChain) MintImpactNFT(ctx context.Context, nft, donor, matchingDonor common.Address, privateKeyHex string, impactAmount *big.Int) (*big.Int, common.Hash, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.mintFail && donor == c.mintFailDonor {
 		c.mintCallCount++
 		return nil, common.Hash{}, errors.New("simulated mint RPC failure")
@@ -258,22 +279,30 @@ func (c *mockChain) MintImpactNFT(ctx context.Context, nft, donor, matchingDonor
 type mockCodec struct {
 	topics      []common.Hash
 	parseErr    error
-	parsedLogs  map[string]*domain.CampaignEvent // key = log block:index
+	parsedLogs  map[string]*domain.CampaignEvent
 	impactLogs  map[string]*domain.ImpactMintedEvent
 	impactParse map[string]error
 }
 
-func (m *mockCodec) PackDeployCampaign(token common.Address, endTime uint64, beneficiary common.Address) ([]byte, error) { return nil, nil }
+func (m *mockCodec) PackDeployCampaign(token common.Address, endTime uint64, beneficiary common.Address) ([]byte, error) {
+	return nil, nil
+}
 func (m *mockCodec) PackRegisterMatchingDonor(amount *big.Int) ([]byte, error) { return nil, nil }
-func (m *mockCodec) PackDonate(amount *big.Int) ([]byte, error) { return nil, nil }
-func (m *mockCodec) PackEndCampaign() ([]byte, error) { return []byte("end"), nil }
-func (m *mockCodec) PackSettleMatchingDonation(matchingDonor common.Address) ([]byte, error) { return []byte("settle"), nil }
+func (m *mockCodec) PackDonate(amount *big.Int) ([]byte, error)                { return nil, nil }
+func (m *mockCodec) PackEndCampaign() ([]byte, error)                          { return []byte("end"), nil }
+func (m *mockCodec) PackSettleMatchingDonation(matchingDonor common.Address) ([]byte, error) {
+	return []byte("settle"), nil
+}
 func (m *mockCodec) PackImpactNFT() ([]byte, error) { return nil, nil }
-func (m *mockCodec) UnpackImpactNFT(output []byte) (common.Address, error) { return common.Address{}, nil }
-func (m *mockCodec) PackMintImpactNFT(donor, matchingDonor common.Address, impactAmount *big.Int) ([]byte, error) { return []byte("mint"), nil }
+func (m *mockCodec) UnpackImpactNFT(output []byte) (common.Address, error) {
+	return common.Address{}, nil
+}
+func (m *mockCodec) PackMintImpactNFT(donor, matchingDonor common.Address, impactAmount *big.Int) ([]byte, error) {
+	return []byte("mint"), nil
+}
 func (m *mockCodec) PackBurnImpactNFT(tokenID *big.Int) ([]byte, error) { return nil, nil }
-func (m *mockCodec) DecodeRevert(data []byte) error { return domain.ErrExecutionReverted }
-func (m *mockCodec) CampaignEventTopics() []common.Hash { return m.topics }
+func (m *mockCodec) DecodeRevert(data []byte) error                     { return domain.ErrExecutionReverted }
+func (m *mockCodec) CampaignEventTopics() []common.Hash                 { return m.topics }
 func (m *mockCodec) ParseCampaignLog(log types.Log) (*domain.CampaignEvent, error) {
 	if m.parseErr != nil {
 		return nil, m.parseErr
@@ -288,8 +317,7 @@ func (m *mockCodec) ParseImpactMinted(log types.Log) (*domain.ImpactMintedEvent,
 	if err, ok := m.impactParse[log.TxHash.Hex()]; ok && err != nil {
 		return nil, err
 	}
-	key := log.TxHash.Hex()
-	if ev, ok := m.impactLogs[key]; ok {
+	if ev, ok := m.impactLogs[log.TxHash.Hex()]; ok {
 		return ev, nil
 	}
 	return nil, domain.ErrNotFound
@@ -299,9 +327,9 @@ var _ domain.ContractCodec = (*mockCodec)(nil)
 
 // ---------------- test helpers ----------------
 
-func addr(h string) common.Address      { return common.HexToAddress(h) }
-func hash(h string) common.Hash         { return common.HexToHash(h) }
-func bigI(v int64) *big.Int             { return big.NewInt(v) }
+func addr(h string) common.Address { return common.HexToAddress(h) }
+func hash(h string) common.Hash    { return common.HexToHash(h) }
+func bigI(v int64) *big.Int        { return big.NewInt(v) }
 
 func testOrg(id, keyHex string) *domain.Organization {
 	return &domain.Organization{ID: id, Name: "Org " + id, WalletAddress: addr("0x0000000000000000000000000000000000000001"), PrivateKeyHex: keyHex}
@@ -323,7 +351,7 @@ func testCampaign(id, orgID string, endTime time.Time, seedBlock uint64) *domain
 	}
 }
 
-func donationEvent(campaign *domain.Campaign, donor common.Address, amount int64, block uint64, index uint) types.Log {
+func donationEvent(campaign *domain.Campaign, block uint64, index uint) types.Log {
 	return types.Log{
 		Address:     campaign.ContractAddress,
 		Topics:      []common.Hash{common.HexToHash("0xdonation")},
@@ -331,40 +359,35 @@ func donationEvent(campaign *domain.Campaign, donor common.Address, amount int64
 		BlockNumber: block,
 		TxHash:      hash("0xtx"),
 		Index:       index,
-		Removed:     false,
 	}
 }
-
-// ---------------- scanner: multi-batch cursor progression ----------------
 
 func TestScannerMultiBatchCursorProgression(t *testing.T) {
 	store := newMockStore()
 	codec := &mockCodec{topics: []common.Hash{common.HexToHash("0xany")}}
 	head := monitor.BlockHeader{Number: 150, Timestamp: 1000}
-	chain := newMockChain(head, codec)
+	chain := newMockChain(head)
 
 	campaign := testCampaign("c1", "org1", time.Unix(2000, 0).UTC(), 100)
 	if err := store.CreateCampaign(context.Background(), campaign); err != nil {
 		t.Fatal(err)
 	}
 
-	// Build logs spread across batches: blocks 101-120 (batch1), 121-140 (batch2), 141-150 (batch3)
 	codec.parsedLogs = make(map[string]*domain.CampaignEvent)
 	var logs []types.Log
 	d1 := addr("0x00000000000000000000000000000000000000d1")
 	for b := uint64(101); b <= 150; b++ {
 		ev := &domain.CampaignEvent{Type: domain.CampaignEventDonation, Donor: d1, Amount: bigI(1), BlockNumber: b, LogIndex: 0}
 		codec.parsedLogs[fmt.Sprintf("%d:%d", b, 0)] = ev
-		logs = append(logs, donationEvent(campaign, d1, 1, b, 0))
+		logs = append(logs, donationEvent(campaign, b, 0))
 	}
 	chain.logsByAddr[campaign.ContractAddress] = logs
 
-	scanner := monitor.NewScanner(chain, codec, store, 20) // batch of 20 blocks
+	scanner := monitor.NewScanner(chain, codec, store, 20)
 	if err := scanner.ScanCampaign(context.Background(), campaign); err != nil {
 		t.Fatalf("scan: %v", err)
 	}
 
-	// Cursor should advance to head (150).
 	cur, err := store.GetCampaign(context.Background(), "c1")
 	if err != nil {
 		t.Fatal(err)
@@ -372,22 +395,18 @@ func TestScannerMultiBatchCursorProgression(t *testing.T) {
 	if cur.LastScannedBlock != 150 {
 		t.Fatalf("cursor = %d, want 150", cur.LastScannedBlock)
 	}
-	// All 50 donations recorded.
 	if got := len(store.donations["c1"]); got != 50 {
 		t.Fatalf("donations recorded = %d, want 50", got)
 	}
 }
 
-// ---------------- settlement with matching donors ----------------
-
 func TestSettlementWithMatchingDonors(t *testing.T) {
 	store := newMockStore()
-	codec := &mockCodec{topics: []common.Hash{common.HexToHash("0xany")}}
 	head := monitor.BlockHeader{Number: 10, Timestamp: 2000}
-	chain := newMockChain(head, codec)
+	chain := newMockChain(head)
 
-	campaign := testCampaign("c2", "org1", time.Unix(1000, 0).UTC(), 1) // end time passed
-	campaign.LastScannedBlock = head.Number // caught up to head
+	campaign := testCampaign("c2", "org1", time.Unix(1000, 0).UTC(), 1)
+	campaign.LastScannedBlock = head.Number
 	if err := store.CreateCampaign(context.Background(), campaign); err != nil {
 		t.Fatal(err)
 	}
@@ -395,7 +414,6 @@ func TestSettlementWithMatchingDonors(t *testing.T) {
 	if err := store.RecordNewMatchingDonor(context.Background(), md); err != nil {
 		t.Fatal(err)
 	}
-
 	org := testOrg("org1", "0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef")
 	if err := store.CreateOrganization(context.Background(), org); err != nil {
 		t.Fatal(err)
@@ -417,16 +435,13 @@ func TestSettlementWithMatchingDonors(t *testing.T) {
 	}
 }
 
-// ---------------- endCampaign fallback when zero matching donors ----------------
-
 func TestEndCampaignFallbackWhenNoMatchingDonors(t *testing.T) {
 	store := newMockStore()
-	codec := &mockCodec{topics: []common.Hash{common.HexToHash("0xany")}}
 	head := monitor.BlockHeader{Number: 10, Timestamp: 2000}
-	chain := newMockChain(head, codec)
+	chain := newMockChain(head)
 
-	campaign := testCampaign("c3", "org1", time.Unix(1000, 0).UTC(), 1) // end time passed, no matching donors
-	campaign.LastScannedBlock = head.Number // caught up to head
+	campaign := testCampaign("c3", "org1", time.Unix(1000, 0).UTC(), 1)
+	campaign.LastScannedBlock = head.Number
 	if err := store.CreateCampaign(context.Background(), campaign); err != nil {
 		t.Fatal(err)
 	}
@@ -448,13 +463,9 @@ func TestEndCampaignFallbackWhenNoMatchingDonors(t *testing.T) {
 	}
 }
 
-// ---------------- not due: end time not reached or cursor not caught up ----------------
-
 func TestSettlementNotDue(t *testing.T) {
 	store := newMockStore()
-	codec := &mockCodec{topics: []common.Hash{common.HexToHash("0xany")}}
-	chain := newMockChain(monitor.BlockHeader{Number: 10}, codec)
-	// end time in the future
+	chain := newMockChain(monitor.BlockHeader{Number: 10})
 	head := monitor.BlockHeader{Number: 10, Timestamp: 500}
 	campaign := testCampaign("c4", "org1", time.Unix(2000, 0).UTC(), 1)
 	if err := store.CreateCampaign(context.Background(), campaign); err != nil {
@@ -474,10 +485,9 @@ func TestSettlementNotDue(t *testing.T) {
 		t.Fatal("expected no settlement when end time not reached")
 	}
 
-	// Cursor not caught up to head even though end time passed.
 	head2 := monitor.BlockHeader{Number: 20, Timestamp: 2000}
 	campaign2 := testCampaign("c5", "org1", time.Unix(1000, 0).UTC(), 1)
-	campaign2.LastScannedBlock = 5 // not caught up
+	campaign2.LastScannedBlock = 5
 	if err := store.CreateCampaign(context.Background(), campaign2); err != nil {
 		t.Fatal(err)
 	}
@@ -490,12 +500,10 @@ func TestSettlementNotDue(t *testing.T) {
 	}
 }
 
-// ---------------- minting: idempotency on retry after RPC error ----------------
-
 func TestMintingIdempotentRetryAfterRPCError(t *testing.T) {
 	store := newMockStore()
 	codec := &mockCodec{topics: []common.Hash{common.HexToHash("0xany")}}
-	chain := newMockChain(monitor.BlockHeader{Number: 10}, codec)
+	chain := newMockChain(monitor.BlockHeader{Number: 10})
 
 	campaign := testCampaign("c6", "org1", time.Unix(1000, 0).UTC(), 1)
 	if err := store.CreateCampaign(context.Background(), campaign); err != nil {
@@ -510,7 +518,6 @@ func TestMintingIdempotentRetryAfterRPCError(t *testing.T) {
 	d2 := addr("0x00000000000000000000000000000000000000d2")
 	md := addr("0x00000000000000000000000000000000000000e1")
 
-	// Record donations so the attribution calculator has something to walk.
 	if err := store.RecordDonation(context.Background(), domain.Donation{CampaignID: "c6", DonorAddress: d1, Amount: bigI(30), BlockNumber: 1, LogIndex: 0}); err != nil {
 		t.Fatal(err)
 	}
@@ -518,17 +525,14 @@ func TestMintingIdempotentRetryAfterRPCError(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Fail mints for d2 on the first attempt.
 	chain.mintFail = true
 	chain.mintFailDonor = d2
 
 	minter := monitor.NewMinter(chain, store, codec)
 
-	// First attempt: d1 mints OK (recorded), d2 fails -> error.
 	if _, err := minter.MintForSettlement(context.Background(), campaign, md, bigI(60)); err == nil {
 		t.Fatal("expected first mint attempt to fail for d2")
 	}
-	// d1 should be recorded even though d2 failed (partial success persists).
 	nfts, err := store.ListImpactNFTsByCampaign(context.Background(), "c6")
 	if err != nil {
 		t.Fatal(err)
@@ -537,17 +541,14 @@ func TestMintingIdempotentRetryAfterRPCError(t *testing.T) {
 		t.Fatalf("expected only d1 recorded after partial failure, got %+v", nfts)
 	}
 
-	// Retry: d1 skipped (already present, not burned), d2 succeeds.
 	chain.mintFail = false
 	got, err := minter.MintForSettlement(context.Background(), campaign, md, bigI(60))
 	if err != nil {
 		t.Fatalf("retry mint: %v", err)
 	}
-	// Only one new NFT (d2) should be minted on retry.
 	if len(got) != 1 || got[0].DonorAddress != d2 {
 		t.Fatalf("expected only d2 minted on retry, got %+v", got)
 	}
-	// Total: 2 NFTs, no duplicates.
 	nfts, err = store.ListImpactNFTsByCampaign(context.Background(), "c6")
 	if err != nil {
 		t.Fatal(err)
@@ -557,14 +558,12 @@ func TestMintingIdempotentRetryAfterRPCError(t *testing.T) {
 	}
 }
 
-// ---------------- minting: DB failure propagates ----------------
-
 func TestMintingDBFailurePropagates(t *testing.T) {
 	store := newMockStore()
 	store.mintFail = true
-	store.mintFailAfter = 0 // fail immediately
+	store.mintFailAfter = 0
 	codec := &mockCodec{topics: []common.Hash{common.HexToHash("0xany")}}
-	chain := newMockChain(monitor.BlockHeader{Number: 10}, codec)
+	chain := newMockChain(monitor.BlockHeader{Number: 10})
 
 	campaign := testCampaign("c7", "org1", time.Unix(1000, 0).UTC(), 1)
 	if err := store.CreateCampaign(context.Background(), campaign); err != nil {
@@ -584,12 +583,10 @@ func TestMintingDBFailurePropagates(t *testing.T) {
 	}
 }
 
-// ---------------- Monitor.Run context cancellation ----------------
-
 func TestMonitorRunCancelsOnContext(t *testing.T) {
 	store := newMockStore()
 	codec := &mockCodec{topics: []common.Hash{common.HexToHash("0xany")}}
-	chain := newMockChain(monitor.BlockHeader{Number: 10}, codec)
+	chain := newMockChain(monitor.BlockHeader{Number: 10})
 
 	mon := monitor.NewMonitor(store, codec, chain, 10*time.Millisecond, slog.Default())
 	ctx, cancel := context.WithCancel(context.Background())
@@ -605,4 +602,79 @@ func TestMonitorRunCancelsOnContext(t *testing.T) {
 	}
 }
 
+type rpcFunc func(ctx context.Context, method string, args []any) (any, error)
 
+func (f rpcFunc) CallContext(ctx context.Context, result any, method string, args ...any) error {
+	resp, err := f(ctx, method, args)
+	if err != nil || result == nil {
+		return err
+	}
+	raw, err := json.Marshal(resp)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(raw, result)
+}
+
+func TestClient_DelegatesToSharedEthClient(t *testing.T) {
+	ctx := context.Background()
+	_, keyHex, err := eth.GenerateAccount()
+	if err != nil {
+		t.Fatal(err)
+	}
+	nft := addr("0x0000000000000000000000000000000000000004")
+	donor := addr("0x00000000000000000000000000000000000000d1")
+	matching := addr("0x00000000000000000000000000000000000000e1")
+
+	var sentTxHash common.Hash
+	codec := &mockCodec{impactLogs: make(map[string]*domain.ImpactMintedEvent)}
+
+	rpc := rpcFunc(func(_ context.Context, method string, args []any) (any, error) {
+		switch method {
+		case "eth_getCode":
+			return "0x6000", nil
+		case "eth_chainId":
+			return "0x539", nil
+		case "eth_getTransactionCount":
+			return "0x0", nil
+		case "eth_sendRawTransaction":
+			b, err := hexutil.Decode(args[0].(string))
+			if err != nil {
+				return nil, err
+			}
+			tx := new(types.Transaction)
+			if err := tx.UnmarshalBinary(b); err != nil {
+				return nil, err
+			}
+			sentTxHash = tx.Hash()
+			codec.impactLogs[sentTxHash.Hex()] = &domain.ImpactMintedEvent{
+				TokenID:       big.NewInt(7),
+				Donor:         donor,
+				MatchingDonor: matching,
+				ImpactAmount:  big.NewInt(25),
+			}
+			return sentTxHash.Hex(), nil
+		case "eth_getTransactionReceipt":
+			return map[string]any{
+				"transactionHash": sentTxHash.Hex(),
+				"blockNumber":     "0x5",
+				"status":          "0x1",
+				"logs": []map[string]any{{
+					"address":         nft.Hex(),
+					"transactionHash": sentTxHash.Hex(),
+				}},
+			}, nil
+		default:
+			return nil, fmt.Errorf("unexpected method %s", method)
+		}
+	})
+
+	client := monitor.NewClient(eth.NewClient(rpc, nil), codec)
+	tokenID, txHash, err := client.MintImpactNFT(ctx, nft, donor, matching, keyHex, big.NewInt(25))
+	if err != nil {
+		t.Fatalf("MintImpactNFT: %v", err)
+	}
+	if tokenID.Cmp(big.NewInt(7)) != 0 || txHash != sentTxHash {
+		t.Fatalf("got tokenID=%s txHash=%s, want 7 / %s", tokenID, txHash.Hex(), sentTxHash.Hex())
+	}
+}

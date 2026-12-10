@@ -14,19 +14,19 @@ const defaultBatchSize = 100
 
 // MintJob describes a Matching Donor settlement that requires Impact NFT minting.
 type MintJob struct {
-	CampaignID     string
-	MatchingDonor  common.Address
-	MatchedAmount  *big.Int
+	CampaignID    string
+	MatchingDonor common.Address
+	MatchedAmount *big.Int
 }
 
 // Scanner ingests Campaign contract event logs in batched block ranges,
 // persisting them idempotently and advancing the campaign scan cursor only
 // after every event in a batch is stored.
 type Scanner struct {
-	chain      Chain
-	codec      domain.ContractCodec
-	store      domain.Store
-	batchSize  uint64
+	chain     Chain
+	codec     domain.ContractCodec
+	store     domain.Store
+	batchSize uint64
 
 	// onMatchingSettled is invoked after a MatchingDonationSettled event is
 	// persisted, to trigger Impact NFT minting for the (campaign, matchingDonor).
@@ -150,7 +150,7 @@ func (s *Scanner) persistEvent(ctx context.Context, campaign *domain.Campaign, e
 		// Trigger Impact NFT minting when the settlement unlocked matching funds.
 		if ev.Matched != nil && ev.Matched.Sign() > 0 && s.onMatchingSettled != nil {
 			job := MintJob{
-				CampaignID:   campaign.ID,
+				CampaignID:    campaign.ID,
 				MatchingDonor: ev.MatchingDonor,
 				MatchedAmount: ev.Matched,
 			}

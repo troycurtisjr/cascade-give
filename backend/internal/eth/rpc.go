@@ -1,7 +1,6 @@
 package eth
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -9,7 +8,6 @@ import (
 	"sync"
 	"time"
 
-	ethereum "github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
@@ -24,9 +22,6 @@ type RPCCaller interface {
 
 var _ RPCCaller = (*rpc.Client)(nil)
 
-// CallMsg aliases ethereum.CallMsg for gas estimation and read-only eth_call invocations.
-type CallMsg = ethereum.CallMsg
-
 // BlockHeader contains the block number, hash, and Unix timestamp returned by eth_getBlockByNumber.
 type BlockHeader struct {
 	Number    uint64
@@ -34,122 +29,44 @@ type BlockHeader struct {
 	Hash      common.Hash
 }
 
-// Time returns the block's Unix timestamp as a UTC time.Time.
-func (h BlockHeader) Time() time.Time {
-	return time.Unix(int64(h.Timestamp), 0).UTC()
-}
-
 const (
-	defaultReceiptPollInterval = 250 * time.Millisecond
-	defaultReceiptTimeout      = 60 * time.Second
-	defaultDeployGasLimit      = 3_000_000
-	defaultCallGasLimit        = 500_000
-	defaultApproveGasLimit     = 100_000
-	defaultTokenCallGasLimit   = 250_000
-	maxTrackedSentTxs          = 256
+	receiptPollInterval = 250 * time.Millisecond
+	receiptTimeout      = 60 * time.Second
+	deployGasLimit      = 3_000_000
+	callGasLimit        = 500_000
+	approveGasLimit     = 100_000
+	tokenCallGasLimit   = 250_000
 )
-
-// Option configures a Client instance.
-type Option func(*Client)
-
-// WithRevertDecoder configures a callback (such as domain.ContractCodec.DecodeRevert)
-// to decode custom Solidity revert payloads into domain.ErrExecutionReverted.
-func WithRevertDecoder(decoder RevertDecoder) Option {
-	return func(c *Client) {
-		c.revertDecoder = decoder
-	}
-}
-
-// WithReceiptPollInterval configures the polling cadence used by WaitMined.
-func WithReceiptPollInterval(interval time.Duration) Option {
-	return func(c *Client) {
-		if interval > 0 {
-			c.receiptPollInterval = interval
-		}
-	}
-}
-
-// WithReceiptTimeout configures the default upper bound for WaitMined when
-// the caller's context does not carry an earlier deadline.
-func WithReceiptTimeout(timeout time.Duration) Option {
-	return func(c *Client) {
-		if timeout > 0 {
-			c.receiptTimeout = timeout
-		}
-	}
-}
-
-// WithApproveGasLimit configures the fallback gas limit used for ERC20.approve.
-func WithApproveGasLimit(gasLimit uint64) Option {
-	return func(c *Client) {
-		if gasLimit > 0 {
-			c.approveGasLimit = gasLimit
-		}
-	}
-}
-
-// WithTokenCallGasLimit configures the safe gas limit assigned to the follow-up
-// token-spending call transaction when ERC-20 allowance is not yet mined.
-func WithTokenCallGasLimit(gasLimit uint64) Option {
-	return func(c *Client) {
-		if gasLimit > 0 {
-			c.tokenCallGasLimit = gasLimit
-		}
-	}
-}
 
 // Client wraps an RPCCaller with explicit JSON-RPC primitives, per-address nonce
 // locking, zero-gas EIP-155 signing, receipt polling, and unsigned tx builders.
 type Client struct {
-	rpc       RPCCaller
-	rawClient *rpc.Client
+	rpc           RPCCaller
+	rawClient     *rpc.Client
+	revertDecoder func([]byte) error
 
-	revertDecoder       RevertDecoder
-	receiptPollInterval time.Duration
-	receiptTimeout      time.Duration
-	deployGasLimit      uint64
-	callGasLimit        uint64
-	approveGasLimit     uint64
-	tokenCallGasLimit   uint64
-
-	chainIDMu     sync.Mutex
-	cachedChainID *big.Int
-
-	nonces *NonceLocker
-
-	sentTxMu  sync.Mutex
-	sentTxMap map[common.Hash]CallMsg
-	sentTxOrd []common.Hash
+	nonceMu    sync.Mutex
+	nonceLocks map[common.Address]*sync.Mutex
 }
 
-// NewClient constructs an Ethereum JSON-RPC Client around caller.
-func NewClient(caller RPCCaller, opts ...Option) *Client {
-	c := &Client{
-		rpc:                 caller,
-		receiptPollInterval: defaultReceiptPollInterval,
-		receiptTimeout:      defaultReceiptTimeout,
-		deployGasLimit:      defaultDeployGasLimit,
-		callGasLimit:        defaultCallGasLimit,
-		approveGasLimit:     defaultApproveGasLimit,
-		tokenCallGasLimit:   defaultTokenCallGasLimit,
-		nonces:              NewNonceLocker(),
-		sentTxMap:           make(map[common.Hash]CallMsg),
+// NewClient constructs an Ethereum JSON-RPC Client around caller. An optional
+// revertDecoder (such as domain.ContractCodec.DecodeRevert) decodes custom
+// Solidity revert payloads into domain.ErrExecutionReverted.
+func NewClient(caller RPCCaller, revertDecoder func([]byte) error) *Client {
+	return &Client{
+		rpc:           caller,
+		revertDecoder: revertDecoder,
+		nonceLocks:    make(map[common.Address]*sync.Mutex),
 	}
-	for _, opt := range opts {
-		if opt != nil {
-			opt(c)
-		}
-	}
-	return c
 }
 
 // Dial connects to an Ethereum JSON-RPC endpoint (HTTP/WS/IPC) and returns a Client.
-func Dial(ctx context.Context, rawURL string, opts ...Option) (*Client, error) {
+func Dial(ctx context.Context, rawURL string) (*Client, error) {
 	rc, err := rpc.DialContext(ctx, rawURL)
 	if err != nil {
 		return nil, fmt.Errorf("dial ethereum rpc %s: %w", rawURL, err)
 	}
-	client := NewClient(rc, opts...)
+	client := NewClient(rc, nil)
 	client.rawClient = rc
 	return client, nil
 }
@@ -161,68 +78,13 @@ func (c *Client) Close() {
 	}
 }
 
-func (c *Client) recordSentTx(hash common.Hash, from common.Address, to *common.Address, data []byte, value *big.Int, gas uint64) {
-	c.sentTxMu.Lock()
-	defer c.sentTxMu.Unlock()
-	if _, exists := c.sentTxMap[hash]; !exists {
-		c.sentTxOrd = append(c.sentTxOrd, hash)
-		if len(c.sentTxOrd) > maxTrackedSentTxs {
-			oldest := c.sentTxOrd[0]
-			c.sentTxOrd = c.sentTxOrd[1:]
-			delete(c.sentTxMap, oldest)
-		}
-	}
-	var toCopy *common.Address
-	if to != nil {
-		addr := *to
-		toCopy = &addr
-	}
-	c.sentTxMap[hash] = CallMsg{
-		From:     from,
-		To:       toCopy,
-		Gas:      gas,
-		GasPrice: new(big.Int),
-		Value:    new(big.Int).Set(value),
-		Data:     bytes.Clone(data),
-	}
-}
-
-func (c *Client) sentTxCall(hash common.Hash) (CallMsg, bool) {
-	c.sentTxMu.Lock()
-	defer c.sentTxMu.Unlock()
-	msg, ok := c.sentTxMap[hash]
-	if !ok {
-		return CallMsg{}, false
-	}
-	if msg.Value != nil {
-		msg.Value = new(big.Int).Set(msg.Value)
-	}
-	msg.Data = bytes.Clone(msg.Data)
-	return msg, true
-}
-
 // ChainID queries eth_chainId and returns the network's chain ID.
 func (c *Client) ChainID(ctx context.Context) (*big.Int, error) {
 	var raw hexutil.Big
 	if err := c.rpc.CallContext(ctx, &raw, "eth_chainId"); err != nil {
 		return nil, fmt.Errorf("eth_chainId: %w", err)
 	}
-	id := new(big.Int).Set(raw.ToInt())
-	c.chainIDMu.Lock()
-	c.cachedChainID = new(big.Int).Set(id)
-	c.chainIDMu.Unlock()
-	return id, nil
-}
-
-func (c *Client) getOrFetchChainID(ctx context.Context) (*big.Int, error) {
-	c.chainIDMu.Lock()
-	if c.cachedChainID != nil {
-		id := new(big.Int).Set(c.cachedChainID)
-		c.chainIDMu.Unlock()
-		return id, nil
-	}
-	c.chainIDMu.Unlock()
-	return c.ChainID(ctx)
+	return raw.ToInt(), nil
 }
 
 type rpcBlockHeader struct {
@@ -254,7 +116,7 @@ func (c *Client) CodeAt(ctx context.Context, addr common.Address) ([]byte, error
 	if err := c.rpc.CallContext(ctx, &code, "eth_getCode", addr, "latest"); err != nil {
 		return nil, fmt.Errorf("eth_getCode(%s): %w", addr.Hex(), err)
 	}
-	return bytes.Clone([]byte(code)), nil
+	return []byte(code), nil
 }
 
 // EnsureContractDeployed verifies non-empty EVM bytecode is deployed at addr,
@@ -280,38 +142,18 @@ func (c *Client) PendingNonceAt(ctx context.Context, addr common.Address) (uint6
 	return uint64(nonce), nil
 }
 
-// EstimateGas queries eth_estimateGas for callMsg, classifying EVM revert errors
-// via the configured RevertDecoder into domain.ErrExecutionReverted.
-func (c *Client) EstimateGas(ctx context.Context, callMsg CallMsg) (uint64, error) {
-	var gas hexutil.Uint64
-	if err := c.rpc.CallContext(ctx, &gas, "eth_estimateGas", toCallArg(callMsg)); err != nil {
-		return 0, c.classifyRPCError(err)
-	}
-	return uint64(gas), nil
-}
-
-// CallContract executes a read-only eth_call against to at "latest", extracting
-// and decoding revert data into domain.ErrExecutionReverted on EVM reverts.
+// CallContract executes a read-only eth_call against to at "latest", classifying
+// EVM revert errors into domain.ErrExecutionReverted.
 func (c *Client) CallContract(ctx context.Context, to common.Address, data []byte) ([]byte, error) {
-	target := to
-	return c.CallContractAt(ctx, CallMsg{
-		To:   &target,
-		Data: data,
-	}, nil)
-}
-
-// CallContractAt executes a read-only eth_call for callMsg at blockNumber
-// ("latest" when blockNumber is nil), classifying revert errors into domain.ErrExecutionReverted.
-func (c *Client) CallContractAt(ctx context.Context, callMsg CallMsg, blockNumber *big.Int) ([]byte, error) {
-	blockArg := "latest"
-	if blockNumber != nil {
-		blockArg = hexutil.EncodeBig(blockNumber)
+	arg := map[string]any{
+		"to":   to,
+		"data": hexutil.Bytes(data),
 	}
 	var out hexutil.Bytes
-	if err := c.rpc.CallContext(ctx, &out, "eth_call", toCallArg(callMsg), blockArg); err != nil {
+	if err := c.rpc.CallContext(ctx, &out, "eth_call", arg, "latest"); err != nil {
 		return nil, c.classifyRPCError(err)
 	}
-	return bytes.Clone([]byte(out)), nil
+	return []byte(out), nil
 }
 
 type rpcLog struct {
@@ -330,7 +172,7 @@ func (l rpcLog) toTypesLog() types.Log {
 	out := types.Log{
 		Address:   l.Address,
 		Topics:    l.Topics,
-		Data:      bytes.Clone([]byte(l.Data)),
+		Data:      []byte(l.Data),
 		TxHash:    l.TxHash,
 		BlockHash: l.BlockHash,
 		Removed:   l.Removed,
@@ -386,27 +228,4 @@ func (c *Client) FilterLogs(
 		logs[i] = raw.toTypesLog()
 	}
 	return logs, nil
-}
-
-func toCallArg(msg CallMsg) map[string]any {
-	arg := make(map[string]any)
-	if msg.From != (common.Address{}) {
-		arg["from"] = msg.From
-	}
-	if msg.To != nil {
-		arg["to"] = *msg.To
-	}
-	if len(msg.Data) > 0 {
-		arg["data"] = hexutil.Bytes(msg.Data)
-	}
-	if msg.Gas > 0 {
-		arg["gas"] = hexutil.Uint64(msg.Gas)
-	}
-	if msg.GasPrice != nil {
-		arg["gasPrice"] = (*hexutil.Big)(msg.GasPrice)
-	}
-	if msg.Value != nil {
-		arg["value"] = (*hexutil.Big)(msg.Value)
-	}
-	return arg
 }
