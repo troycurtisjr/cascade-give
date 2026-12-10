@@ -22,7 +22,7 @@ type BlockHeader = eth.BlockHeader
 type Chain interface {
 	LatestBlockHeader(ctx context.Context) (BlockHeader, error)
 	FilterLogs(ctx context.Context, addresses []common.Address, fromBlock, toBlock uint64, topics [][]common.Hash) ([]types.Log, error)
-	SettleMatchingDonation(ctx context.Context, campaign, matchingDonor common.Address, privateKeyHex string) error
+	SettleMatchingDonation(ctx context.Context, campaign, matchingDonor common.Address, privateKeyHex string) (*domain.CampaignEvent, error)
 	EndCampaign(ctx context.Context, campaign common.Address, privateKeyHex string) error
 	MintImpactNFT(ctx context.Context, nft, donor, matchingDonor common.Address, privateKeyHex string, impactAmount *big.Int) (*big.Int, common.Hash, error)
 }
@@ -44,16 +44,32 @@ func NewClient(ethClient *eth.Client, codec domain.ContractCodec) *Client {
 }
 
 // SettleMatchingDonation submits Campaign.settleMatchingDonation(matchingDonor).
-func (c *Client) SettleMatchingDonation(ctx context.Context, campaign, matchingDonor common.Address, privateKeyHex string) error {
+func (c *Client) SettleMatchingDonation(ctx context.Context, campaign, matchingDonor common.Address, privateKeyHex string) (*domain.CampaignEvent, error) {
 	if err := c.EnsureContractDeployed(ctx, campaign); err != nil {
-		return err
+		return nil, err
 	}
 	data, err := c.codec.PackSettleMatchingDonation(matchingDonor)
 	if err != nil {
-		return fmt.Errorf("pack settleMatchingDonation: %w", err)
+		return nil, fmt.Errorf("pack settleMatchingDonation: %w", err)
 	}
-	_, err = c.Transact(ctx, privateKeyHex, eth.TxRequest{To: &campaign, Data: data})
-	return err
+	receipt, err := c.Transact(ctx, privateKeyHex, eth.TxRequest{To: &campaign, Data: data})
+	if err != nil {
+		return nil, err
+	}
+
+	for _, log := range receipt.Logs {
+		if log == nil {
+			continue
+		}
+		ev, parseErr := c.codec.ParseCampaignLog(*log)
+		if parseErr != nil {
+			continue
+		}
+		if ev.Type == domain.CampaignEventMatchingSettled && ev.MatchingDonor == matchingDonor {
+			return ev, nil
+		}
+	}
+	return nil, fmt.Errorf("%w: MatchingDonationSettled log not found for tx %s", domain.ErrNotFound, receipt.TxHash.Hex())
 }
 
 // EndCampaign submits Campaign.endCampaign().

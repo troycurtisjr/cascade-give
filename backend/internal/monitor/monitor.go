@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/troycurtisjr/cascade-give/internal/domain"
@@ -16,16 +17,11 @@ type Monitor struct {
 	store        domain.Store
 	codec        domain.ContractCodec
 	chain        Chain
-	scanner      *Scanner
-	settler      *Settler
-	minter       *Minter
 	pollInterval time.Duration
 	logger       *slog.Logger
 }
 
-// NewMonitor constructs a Monitor. The scanner is wired to the minter so that
-// MatchingDonationSettled events discovered during scanning trigger Impact NFT
-// minting. pollInterval of zero defaults to 5 seconds.
+// NewMonitor constructs a Monitor. A non-positive pollInterval defaults to 5 seconds.
 func NewMonitor(store domain.Store, codec domain.ContractCodec, chain Chain, pollInterval time.Duration, logger *slog.Logger) *Monitor {
 	if pollInterval <= 0 {
 		pollInterval = 5 * time.Second
@@ -33,42 +29,22 @@ func NewMonitor(store domain.Store, codec domain.ContractCodec, chain Chain, pol
 	if logger == nil {
 		logger = slog.Default()
 	}
-	scanner := NewScanner(chain, codec, store, 0)
-	settler := NewSettler(chain, store)
-	minter := NewMinter(chain, store, codec)
-
-	// Wire settlement events discovered while scanning to the minting orchestrator.
-	scanner.SetOnMatchingSettled(func(ctx context.Context, job MintJob) error {
-		campaign, err := store.GetCampaign(ctx, job.CampaignID)
-		if err != nil {
-			return fmt.Errorf("get campaign %s: %w", job.CampaignID, err)
-		}
-		_, err = minter.MintForSettlement(ctx, campaign, job.MatchingDonor, job.MatchedAmount)
-		return err
-	})
-
 	return &Monitor{
 		store:        store,
 		codec:        codec,
 		chain:        chain,
-		scanner:      scanner,
-		settler:      settler,
-		minter:       minter,
 		pollInterval: pollInterval,
 		logger:       logger,
 	}
 }
 
-// Run ticks on the monitor's pollInterval until ctx is cancelled. On each tick
-// it fetches the latest block header, scans every active/scan-pending campaign,
-// and settles campaigns whose endTime has passed.
+// Run ticks on the monitor's pollInterval until ctx is cancelled, executing an
+// immediate monitoring cycle on startup before waiting for the first tick.
 func (m *Monitor) Run(ctx context.Context) error {
 	ticker := time.NewTicker(m.pollInterval)
 	defer ticker.Stop()
 
-	// Perform an immediate scan on startup so the monitor does not wait for the
-	// first tick before catching up.
-	if err := m.scanAndSettle(ctx); err != nil {
+	if err := m.PollOnce(ctx); err != nil {
 		m.logger.Warn("initial scan failed", "err", err)
 	}
 
@@ -77,16 +53,17 @@ func (m *Monitor) Run(ctx context.Context) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
-			if err := m.scanAndSettle(ctx); err != nil {
+			if err := m.PollOnce(ctx); err != nil {
 				m.logger.Warn("scan cycle failed", "err", err)
 			}
 		}
 	}
 }
 
-// scanAndSettle performs a single monitoring cycle: scan all active campaigns
-// up to the current head, then settle any whose endTime has passed.
-func (m *Monitor) scanAndSettle(ctx context.Context) error {
+// PollOnce performs a single monitoring cycle: fetch the latest block header,
+// scan all active/scan-pending campaigns up to head, and settle any campaign
+// whose endTime has passed.
+func (m *Monitor) PollOnce(ctx context.Context) error {
 	head, err := m.chain.LatestBlockHeader(ctx)
 	if err != nil {
 		return fmt.Errorf("latest block header: %w", err)
@@ -97,25 +74,27 @@ func (m *Monitor) scanAndSettle(ctx context.Context) error {
 		return fmt.Errorf("list active or scan-pending campaigns: %w", err)
 	}
 
-	for _, campaign := range campaigns {
-		campaign := campaign
-		if err := m.scanner.ScanCampaign(ctx, &campaign); err != nil {
-			// Log and continue with other campaigns rather than aborting the cycle.
+	for i := range campaigns {
+		campaign := &campaigns[i]
+		if err := m.scanCampaign(ctx, campaign, head.Number); err != nil {
 			m.logger.Warn("scan campaign failed", "campaign", campaign.ID, "err", err)
 			continue
 		}
-
-		// Re-fetch the campaign so settlement sees the latest persisted state
-		// (e.g. cursor advanced by the scan just performed).
-		refreshed, err := m.store.GetCampaign(ctx, campaign.ID)
-		if err != nil {
-			m.logger.Warn("get campaign failed", "campaign", campaign.ID, "err", err)
-			continue
-		}
-
-		if _, err := m.settler.SettleIfDue(ctx, refreshed, head); err != nil {
+		if err := m.settleIfDue(ctx, campaign, head); err != nil {
 			m.logger.Warn("settle campaign failed", "campaign", campaign.ID, "err", err)
 		}
 	}
 	return nil
+}
+
+func (m *Monitor) orgPrivateKey(ctx context.Context, orgID string) (string, error) {
+	org, err := m.store.GetOrganization(ctx, orgID)
+	if err != nil {
+		return "", fmt.Errorf("get organization %s: %w", orgID, err)
+	}
+	key := strings.TrimSpace(org.PrivateKeyHex)
+	if key == "" {
+		return "", fmt.Errorf("organization %s has no private key", orgID)
+	}
+	return key, nil
 }

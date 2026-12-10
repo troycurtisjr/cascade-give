@@ -4,69 +4,64 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/ethereum/go-ethereum/common"
-
 	"github.com/troycurtisjr/cascade-give/internal/domain"
 )
 
-// Settler performs automated post-endTime campaign settlement using the
-// owning organization's key.
-type Settler struct {
-	chain Chain
-	store domain.Store
-}
-
-// NewSettler constructs a Settler.
-func NewSettler(chain Chain, store domain.Store) *Settler {
-	return &Settler{chain: chain, store: store}
-}
-
-// SettlementResult summarizes the settlement actions taken for a campaign.
-type SettlementResult struct {
-	SettledMatchingDonors []common.Address
-	EndedCampaign         bool
-}
-
-// SettleIfDue settles the campaign when its scan cursor is caught up to
-// head.Number and head.Timestamp >= campaign.EndTime.
-func (s *Settler) SettleIfDue(ctx context.Context, campaign *domain.Campaign, head BlockHeader) (*SettlementResult, error) {
-	result := &SettlementResult{}
-
-	// Only settle once logs are caught up to the current head.
-	if campaign.LastScannedBlock < head.Number {
-		return result, nil
-	}
-	// Only act once the end time has been reached.
-	if head.Timestamp < uint64(campaign.EndTime.Unix()) {
-		return result, nil
+// settleIfDue settles the campaign once its scan cursor has caught up to
+// head.Number and head.Timestamp >= campaign.EndTime: settling every unsettled
+// Matching Donor via settleMatchingDonation, or ending the campaign via
+// endCampaign when zero matching donors exist.
+func (m *Monitor) settleIfDue(ctx context.Context, campaign *domain.Campaign, head BlockHeader) error {
+	if campaign.LastScannedBlock < head.Number || head.Timestamp < uint64(campaign.EndTime.Unix()) {
+		return nil
 	}
 
-	unsettled, err := s.store.ListUnsettledMatchingDonors(ctx, campaign.ID)
+	unsettled, err := m.store.ListUnsettledMatchingDonors(ctx, campaign.ID)
 	if err != nil {
-		return nil, fmt.Errorf("list unsettled matching donors for campaign %s: %w", campaign.ID, err)
+		return fmt.Errorf("list unsettled matching donors for campaign %s: %w", campaign.ID, err)
 	}
 
-	org, err := s.store.GetOrganization(ctx, campaign.OrgID)
+	if len(unsettled) == 0 && campaign.Status != domain.CampaignStatusInProgress {
+		return nil
+	}
+
+	key, err := m.orgPrivateKey(ctx, campaign.OrgID)
 	if err != nil {
-		return nil, fmt.Errorf("get organization %s for campaign %s: %w", campaign.OrgID, campaign.ID, err)
+		return err
 	}
 
 	if len(unsettled) > 0 {
 		for _, md := range unsettled {
-			if err := s.chain.SettleMatchingDonation(ctx, campaign.ContractAddress, md.DonorAddress, org.PrivateKeyHex); err != nil {
-				return nil, fmt.Errorf("settle matching donor %s for campaign %s: %w", md.DonorAddress.Hex(), campaign.ID, err)
+			if err := m.settleMatchingDonor(ctx, campaign, md, key); err != nil {
+				return err
 			}
-			result.SettledMatchingDonors = append(result.SettledMatchingDonors, md.DonorAddress)
 		}
-		return result, nil
+		return nil
 	}
 
-	// No matching donors: end the campaign cleanly if still in progress.
-	if campaign.Status == domain.CampaignStatusInProgress {
-		if err := s.chain.EndCampaign(ctx, campaign.ContractAddress, org.PrivateKeyHex); err != nil {
-			return nil, fmt.Errorf("end campaign %s: %w", campaign.ID, err)
-		}
-		result.EndedCampaign = true
+	if err := m.chain.EndCampaign(ctx, campaign.ContractAddress, key); err != nil {
+		return fmt.Errorf("end campaign %s: %w", campaign.ID, err)
 	}
-	return result, nil
+	return nil
+}
+
+// settleMatchingDonor settles one Matching Donor and records the settlement and
+// resulting Impact NFT mints immediately from the transaction receipt, rather
+// than waiting for the next log-scan tick to rediscover the event.
+func (m *Monitor) settleMatchingDonor(ctx context.Context, campaign *domain.Campaign, md domain.MatchingDonor, key string) error {
+	ev, err := m.chain.SettleMatchingDonation(ctx, campaign.ContractAddress, md.DonorAddress, key)
+	if err != nil {
+		return fmt.Errorf("settle matching donor %s for campaign %s: %w", md.DonorAddress.Hex(), campaign.ID, err)
+	}
+
+	if err := m.store.RecordMatchingSettlement(ctx, campaign.ID, ev.MatchingDonor, ev.Matched, ev.Refunded); err != nil {
+		return fmt.Errorf("record matching settlement for donor %s: %w", ev.MatchingDonor.Hex(), err)
+	}
+	if ev.Matched == nil || ev.Matched.Sign() <= 0 {
+		return nil
+	}
+	if err := m.mintForSettlement(ctx, campaign, ev.MatchingDonor, ev.Matched); err != nil {
+		return fmt.Errorf("mint impact NFTs for campaign %s donor %s: %w", campaign.ID, ev.MatchingDonor.Hex(), err)
+	}
+	return nil
 }
