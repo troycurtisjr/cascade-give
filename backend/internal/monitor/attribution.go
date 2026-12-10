@@ -52,13 +52,15 @@ func ComputeCascadeAttributions(donations []domain.Donation, matchedAmount *big.
 		if d.Amount == nil || d.Amount.Sign() <= 0 {
 			continue
 		}
-
+		// Determine how much of a matching donation this donor triggers
 		slice := new(big.Int).Set(d.Amount)
 		if slice.Cmp(remaining) > 0 {
 			slice.Set(remaining)
 		}
 		remaining.Sub(remaining, slice)
 
+		// Account for the same donor donating multiple times, tracking the total
+		// matching amount they caused from this matching donor
 		total, seen := totals[d.DonorAddress]
 		if !seen {
 			total = new(big.Int)

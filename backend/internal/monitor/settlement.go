@@ -39,6 +39,9 @@ func (m *Monitor) settleIfDue(ctx context.Context, campaign *domain.Campaign, he
 		return nil
 	}
 
+	// Only has an effect if there were no matching donor's to settle, since the
+	// settling method on the contract automatically marks the campaign as ended
+	// as appropriate.
 	if err := m.chain.EndCampaign(ctx, campaign.ContractAddress, key); err != nil {
 		return fmt.Errorf("end campaign %s: %w", campaign.ID, err)
 	}
