@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"math/big"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -39,17 +38,6 @@ func ParsePrivateKey(privateKeyHex string) (*ecdsa.PrivateKey, common.Address, e
 	return key, crypto.PubkeyToAddress(key.PublicKey), nil
 }
 
-func (c *Client) lockForAddress(addr common.Address) *sync.Mutex {
-	c.nonceMu.Lock()
-	mu, ok := c.nonceLocks[addr]
-	if !ok {
-		mu = &sync.Mutex{}
-		c.nonceLocks[addr] = mu
-	}
-	c.nonceMu.Unlock()
-	return mu
-}
-
 // TxRequest describes a zero-value transaction to be signed with an Organization key.
 // A nil To deploys a contract with Data as init code.
 type TxRequest struct {
@@ -69,10 +57,6 @@ func (c *Client) sendTransaction(ctx context.Context, privateKeyHex string, req 
 	if err != nil {
 		return common.Hash{}, err
 	}
-
-	mu := c.lockForAddress(from)
-	mu.Lock()
-	defer mu.Unlock()
 
 	nonce, err := c.PendingNonceAt(ctx, from)
 	if err != nil {
